@@ -62,7 +62,9 @@ import XCTest
       XCTAssertTrue(option.waitForExistence(timeout: 3), app.debugDescription)
       option.click()
     }
-    func form(_ action: Action, _ fields: [String: String]) throws {
+    func form(
+      _ action: Action, _ fields: [String: String], configure: () throws -> Void = {}
+    ) throws {
       let identifier = "action-" + action.op + (action == .scheduleSend ? "-send" : "")
       if !app.buttons[identifier].exists && app.menuButtons["More actions"].exists {
         app.menuButtons["More actions"].click()
@@ -82,6 +84,7 @@ import XCTest
         text.typeKey("a", modifierFlags: .command)
         text.typeText(value)
       }
+      try configure()
       try button("submit")
       XCTAssertTrue(app.buttons["submit"].waitForNonExistence(timeout: 8), app.debugDescription)
     }
@@ -128,11 +131,30 @@ import XCTest
       [
         "project": projectLabel, "agentId": "Reviewer · " + agent.prefix(8), "harness": "claude",
         "text": "First report",
-      ])
+      ]
+    ) {
+      let settings = app.disclosureTriangles["session-settings"]
+      XCTAssertTrue(settings.waitForExistence(timeout: 5), app.debugDescription)
+      settings.click()
+      try choose("harness", label: "codex")
+      try choose("model", label: "gpt-6.2-sol")
+      try choose("effort", label: "Custom…")
+      XCTAssertTrue(app.textFields["custom-effort"].exists)
+      try choose("harness", label: "claude")
+      XCTAssertEqual(app.popUpButtons["model"].value as? String, "Default")
+      XCTAssertEqual(app.popUpButtons["effort"].value as? String, "Default")
+      XCTAssertFalse(app.textFields["custom-effort"].exists)
+      try choose("model", label: "Custom…")
+      XCTAssertTrue(app.textFields["custom-model"].exists)
+      try choose("model", label: "sonnet")
+      try choose("effort", label: "low")
+    }
     let sessions = try await list("sessions")
     let session = try id(XCTUnwrap(sessions.first))
     XCTAssertEqual(sessions.first?["project"] as? String, project)
     XCTAssertEqual((sessions.first?["agent"] as? Record)?["id"] as? String, agent)
+    XCTAssertEqual(
+      sessions.first?["settings"] as? [String: String], ["model": "sonnet", "effort": "low"])
     try button("Filter")
     try choose("filter-project", label: otherLabel)
     XCTAssertTrue(app.staticTexts["No records"].waitForExistence(timeout: 8))

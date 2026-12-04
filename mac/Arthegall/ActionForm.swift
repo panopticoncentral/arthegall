@@ -14,6 +14,7 @@ struct ActionForm: View {
   let selected: Record
   @Environment(\.dismiss) var dismiss
   @State private var fields: [String: String]
+  @State private var customSettings: Set<String> = []
   @State private var approvals: [IdentifiedRow] = []
   @State private var message = ""
   @State private var busy = false
@@ -69,7 +70,7 @@ struct ActionForm: View {
               VStack(alignment: .leading) {
                 ForEach(settingKeys(fields["harness"]), id: \.self) { field($0) }
               }
-            }
+            }.accessibilityIdentifier("session-settings")
           }
           if action.timed {
             Picker("Timing", selection: binding("timing")) {
@@ -102,13 +103,6 @@ struct ActionForm: View {
     .padding(22).frame(width: 520, height: 560).disabled(busy).interactiveDismissDisabled(busy)
     .onChange(of: fields["project"]) { fields["assignmentId"] = nil }
     .onChange(of: fields["agentId"]) { fields["assignmentId"] = nil }
-    .onChange(of: fields["harness"]) {
-      if fields["harness"] == "claude", let effort = fields["effort"],
-        !Self.claudeEfforts.contains(effort)
-      {
-        fields["effort"] = nil
-      }
-    }
     .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in
       do {
         let url = try result.get()
@@ -120,10 +114,21 @@ struct ActionForm: View {
   }
 
   func binding(_ key: String) -> Binding<String> {
-    Binding(get: { fields[key] ?? "" }, set: { fields[key] = $0 })
+    Binding(
+      get: { fields[key] ?? "" },
+      set: { value in
+        if key == "harness", value != fields[key] {
+          fields["model"] = nil
+          fields["effort"] = nil
+          customSettings.removeAll()
+        }
+        fields[key] = value
+      })
   }
 
-  private static let claudeEfforts = ["", "low", "medium", "high", "xhigh", "max"]
+  private static let claudeModels = ["sonnet", "opus", "haiku", "fable"]
+  private static let codexModels = ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna"]
+  private static let commonEfforts = ["low", "medium", "high", "xhigh", "max"]
   private static let recordSources: [String: Area] = [
     "project": .projects, "runner": .runners, "agentId": .agents,
     "assignmentId": .assignments, "session": .sessions,
@@ -158,7 +163,35 @@ struct ActionForm: View {
     return keys.contains { !action.optionalReference($0) && (fields[$0] ?? "").isEmpty }
   }
 
+  private func sessionSettingPicker(_ key: String, options: [String], allowsCustom: Bool)
+    -> some View
+  {
+    let custom = "Custom…"
+    let selection = Binding(
+      get: { customSettings.contains(key) ? custom : (fields[key] ?? "") },
+      set: { value in
+        if value == custom {
+          customSettings.insert(key)
+          fields[key] = nil
+        } else {
+          customSettings.remove(key)
+          fields[key] = value
+        }
+      })
+    return VStack(alignment: .leading) {
+      Picker(fieldTitle(key), selection: selection) {
+        Text("Default").tag("")
+        ForEach(options, id: \.self) { Text($0).tag($0) }
+        if allowsCustom { Text(custom).tag(custom) }
+      }.pickerStyle(.menu).accessibilityIdentifier(key)
+      if customSettings.contains(key) {
+        TextField("Custom \(key)", text: binding(key)).accessibilityIdentifier("custom-" + key)
+      }
+    }
+  }
+
   @ViewBuilder func field(_ key: String) -> some View {
+    let isClaude = fields["harness"] == "claude"
     let fixed = [
       "harness": ["codex", "claude"], "approvalPolicy": ["", "untrusted", "on-request", "never"],
       "approvalsReviewer": ["", "user", "auto_review"],
@@ -197,9 +230,12 @@ struct ActionForm: View {
       Picker(fieldTitle(key), selection: binding(key)) {
         ForEach(zones, id: \.self) { Text($0).tag($0) }
       }.accessibilityIdentifier(key)
-    } else if let options = key == "effort" && fields["harness"] == "claude"
-      ? Self.claudeEfforts : fixed[key]
-    {
+    } else if key == "model" {
+      sessionSettingPicker(
+        key, options: isClaude ? Self.claudeModels : Self.codexModels, allowsCustom: true)
+    } else if key == "effort" {
+      sessionSettingPicker(key, options: Self.commonEfforts, allowsCustom: !isClaude)
+    } else if let options = fixed[key] {
       Picker(fieldTitle(key), selection: binding(key)) {
         ForEach(options, id: \.self) { Text($0.isEmpty ? "Default" : $0).tag($0) }
       }.accessibilityIdentifier(key)
@@ -232,7 +268,13 @@ struct ActionForm: View {
     Task {
       defer { busy = false }
       do {
-        let request = try action.envelope(fields, commandID: commandID)
+        var values = fields
+        for key in ["model", "effort"] where customSettings.contains(key) {
+          let value = values[key]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+          guard !value.isEmpty else { throw OperatorError("Enter a custom \(key).") }
+          values[key] = value
+        }
+        let request = try action.envelope(values, commandID: commandID)
         guard
           !FileManager.default.fileExists(atPath: client.pending.path)
             || request["commandId"] == nil
