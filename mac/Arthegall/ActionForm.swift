@@ -211,7 +211,15 @@ struct ActionForm: View {
           if key == "prompt" { Button("Import file…") { importing = true } }
         }
         if ["text", "prompt", "additionalDirs"].contains(key) {
-          TextEditor(text: binding(key)).frame(minHeight: 62).border(.separator)
+          let outline = RoundedRectangle(cornerRadius: 6)
+          TextEditor(text: binding(key))
+            .scrollContentBackground(.hidden)
+            .padding(.horizontal, 2)
+            .padding(.vertical, 5)
+            .frame(minHeight: 62)
+            .background(Color(nsColor: .textBackgroundColor), in: outline)
+            .overlay { outline.strokeBorder(.separator).allowsHitTesting(false) }
+            .accessibilityLabel(fieldTitle(key))
             .accessibilityIdentifier(key)
         } else {
           TextField(fieldTitle(key), text: binding(key)).labelsHidden().accessibilityIdentifier(key)
