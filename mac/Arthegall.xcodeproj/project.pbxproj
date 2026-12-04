@@ -1,0 +1,471 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+		616A185DF4C9515B54530846 /* ActionForm.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "ActionForm.swift";
+			sourceTree = "<group>";
+		};
+		4411227784337DBB3AE28994 /* App.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "App.swift";
+			sourceTree = "<group>";
+		};
+		CFA8E71BA031AC74ADEBE9CB /* Client.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "Client.swift";
+			sourceTree = "<group>";
+		};
+		7FADFE81EB4AC4BC36176F76 /* Operations.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "Operations.swift";
+			sourceTree = "<group>";
+		};
+		1200156F9FDB3A662D94CF69 /* Services.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "Services.swift";
+			sourceTree = "<group>";
+		};
+		A32FEA2CB413B61FE3DB3878 /* Setup.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "Setup.swift";
+			sourceTree = "<group>";
+		};
+		88649812B8113F275A0A3822 /* Socket.h */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			path = "Socket.h";
+			sourceTree = "<group>";
+		};
+		2060B1229FC028DFB33E59B3 /* Socket.m */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = "Socket.m";
+			sourceTree = "<group>";
+		};
+		60F5F6EA4FBABB257980B2EF /* Arthegall Files */ = {
+			isa = PBXGroup;
+			children = (
+							616A185DF4C9515B54530846 /* ActionForm.swift */,
+							4411227784337DBB3AE28994 /* App.swift */,
+							CFA8E71BA031AC74ADEBE9CB /* Client.swift */,
+							7FADFE81EB4AC4BC36176F76 /* Operations.swift */,
+							1200156F9FDB3A662D94CF69 /* Services.swift */,
+							A32FEA2CB413B61FE3DB3878 /* Setup.swift */,
+							88649812B8113F275A0A3822 /* Socket.h */,
+							2060B1229FC028DFB33E59B3 /* Socket.m */,
+						);
+			path = Arthegall;
+			sourceTree = "<group>";
+		};
+		BD114E2EE95FD8B33EEDD08D /* OperatorTests.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "OperatorTests.swift";
+			sourceTree = "<group>";
+		};
+		AB719C58FC071338DAFD4A59 /* UITests Files */ = {
+			isa = PBXGroup;
+			children = (
+							BD114E2EE95FD8B33EEDD08D /* OperatorTests.swift */,
+						);
+			path = UITests;
+			sourceTree = "<group>";
+		};
+		2572B5DAAB1CE0B6A619203F /* OperatorIntegrationTests.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "OperatorIntegrationTests.swift";
+			sourceTree = "<group>";
+		};
+		62E7743628FE614B8CF885B0 /* Tests Files */ = {
+			isa = PBXGroup;
+			children = (
+							2572B5DAAB1CE0B6A619203F /* OperatorIntegrationTests.swift */,
+						);
+			path = Tests;
+			sourceTree = "<group>";
+		};
+		F778104E8F96B08D1D396917 /* Arthegall.app */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = Arthegall.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		74C7C7BF9BE975D70640986D /* ArthegallUITests.xctest */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.cfbundle;
+			includeInIndex = 0;
+			path = ArthegallUITests.xctest;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		56AC576732AAADF12F6DDFF9 /* ArthegallTests.xctest */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.cfbundle;
+			includeInIndex = 0;
+			path = ArthegallTests.xctest;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		FE0A091FDBFB3E9C31B7A1BD /* Products */ = {
+			isa = PBXGroup;
+			children = (
+							F778104E8F96B08D1D396917 /* Arthegall.app */,
+							74C7C7BF9BE975D70640986D /* ArthegallUITests.xctest */,
+							56AC576732AAADF12F6DDFF9 /* ArthegallTests.xctest */,
+						);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		179F2225059AAC9EC2BB31FD /* Main group */ = {
+			isa = PBXGroup;
+			children = (
+							60F5F6EA4FBABB257980B2EF /* Arthegall Files */,
+							AB719C58FC071338DAFD4A59 /* UITests Files */,
+							62E7743628FE614B8CF885B0 /* Tests Files */,
+							FE0A091FDBFB3E9C31B7A1BD /* Products */,
+						);
+			sourceTree = "<group>";
+		};
+		40609A412964FFB79DAE9C3A /* Project Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = macosx;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SWIFT_VERSION = 5.0;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				CODE_SIGN_IDENTITY = "-";
+				SWIFT_OBJC_BRIDGING_HEADER = "Arthegall/Socket.h";
+				OTHER_LDFLAGS = "-lcurl";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				DEBUG_INFORMATION_FORMAT = dwarf;
+			};
+			name = Debug;
+		};
+		24B7DFA423B1C8A2130AE03E /* Project Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = macosx;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SWIFT_VERSION = 5.0;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				CODE_SIGN_IDENTITY = "-";
+				SWIFT_OBJC_BRIDGING_HEADER = "Arthegall/Socket.h";
+				OTHER_LDFLAGS = "-lcurl";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+			};
+			name = Release;
+		};
+		52382992B572ED175561B3B2 /* Project Configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+							40609A412964FFB79DAE9C3A /* Project Debug */,
+							24B7DFA423B1C8A2130AE03E /* Project Release */,
+						);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		FC57D452872440E161405AA4 /* Bundle services */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			name = "Bundle services";
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/bin/sh \"$SRCROOT/bundle-services.sh\"";
+		};
+		EB215501B80C519533EBC4C4 /* App proxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7 /* Project */;
+			proxyType = 1;
+			remoteGlobalIDString = E7C054AFB7B8DEA2B353A5EC;
+			remoteInfo = Arthegall;
+		};
+		80B3971C01DC6509F9529601 /* App dependency */ = {
+			isa = PBXTargetDependency;
+			target = E7C054AFB7B8DEA2B353A5EC /* Arthegall */;
+			targetProxy = EB215501B80C519533EBC4C4 /* App proxy */;
+		};
+		6ACD39541DE0E05B9875DA64 /* Arthegall Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_BUNDLE_IDENTIFIER = org.arthegall.mac;
+                INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect to your Arthegall control plane on the local network.";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				GENERATE_INFOPLIST_FILE = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				MARKETING_VERSION = 0.1.0;
+			};
+			name = Debug;
+		};
+		E42C57EDFCE08CE69876A02A /* Arthegall Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_BUNDLE_IDENTIFIER = org.arthegall.mac;
+                INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect to your Arthegall control plane on the local network.";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				GENERATE_INFOPLIST_FILE = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				MARKETING_VERSION = 0.1.0;
+			};
+			name = Release;
+		};
+		2DB0ACE82CFAE304D89E62A8 /* Arthegall Configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+							6ACD39541DE0E05B9875DA64 /* Arthegall Debug */,
+							E42C57EDFCE08CE69876A02A /* Arthegall Release */,
+						);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		57551E4C617230B687812542 /* ActionForm.swift in Arthegall */ = {
+			isa = PBXBuildFile;
+			fileRef = 616A185DF4C9515B54530846 /* ActionForm.swift */;
+		};
+		5A78CBDE594674218FB0C39B /* App.swift in Arthegall */ = {
+			isa = PBXBuildFile;
+			fileRef = 4411227784337DBB3AE28994 /* App.swift */;
+		};
+		D683867F43E31D322E4D8DA1 /* Client.swift in Arthegall */ = {
+			isa = PBXBuildFile;
+			fileRef = CFA8E71BA031AC74ADEBE9CB /* Client.swift */;
+		};
+		4522929E873F6E6B27166E60 /* Operations.swift in Arthegall */ = {
+			isa = PBXBuildFile;
+			fileRef = 7FADFE81EB4AC4BC36176F76 /* Operations.swift */;
+		};
+		F59E8F947A56FC97A642306B /* Services.swift in Arthegall */ = {
+			isa = PBXBuildFile;
+			fileRef = 1200156F9FDB3A662D94CF69 /* Services.swift */;
+		};
+		2E76C179C4A35F0FB4CB5DEB /* Setup.swift in Arthegall */ = {
+			isa = PBXBuildFile;
+			fileRef = A32FEA2CB413B61FE3DB3878 /* Setup.swift */;
+		};
+		43FFFC5F1612D20A01B86602 /* Socket.m in Arthegall */ = {
+			isa = PBXBuildFile;
+			fileRef = 2060B1229FC028DFB33E59B3 /* Socket.m */;
+		};
+		02D263FD8B696CFD8EA24446 /* Arthegall Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+							57551E4C617230B687812542 /* ActionForm.swift in Arthegall */,
+							5A78CBDE594674218FB0C39B /* App.swift in Arthegall */,
+							D683867F43E31D322E4D8DA1 /* Client.swift in Arthegall */,
+							4522929E873F6E6B27166E60 /* Operations.swift in Arthegall */,
+							F59E8F947A56FC97A642306B /* Services.swift in Arthegall */,
+							2E76C179C4A35F0FB4CB5DEB /* Setup.swift in Arthegall */,
+							43FFFC5F1612D20A01B86602 /* Socket.m in Arthegall */,
+						);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E7C054AFB7B8DEA2B353A5EC /* Arthegall */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 2DB0ACE82CFAE304D89E62A8 /* Arthegall Configurations */;
+			buildPhases = (
+							02D263FD8B696CFD8EA24446 /* Arthegall Sources */,
+							FC57D452872440E161405AA4 /* Bundle services */,
+						);
+			buildRules = ();
+			dependencies = (
+						);
+			name = Arthegall;
+			productName = Arthegall;
+			productReference = F778104E8F96B08D1D396917 /* Arthegall.app */;
+			productType = "com.apple.product-type.application";
+		};
+		CCB125F9BD5DE3998297FBCF /* ArthegallUITests Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_BUNDLE_IDENTIFIER = org.arthegall.mac.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				GENERATE_INFOPLIST_FILE = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				MARKETING_VERSION = 0.1.0;
+				TEST_TARGET_NAME = Arthegall;
+			};
+			name = Debug;
+		};
+		A34C0F113795891E6CE405C6 /* ArthegallUITests Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_BUNDLE_IDENTIFIER = org.arthegall.mac.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				GENERATE_INFOPLIST_FILE = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				MARKETING_VERSION = 0.1.0;
+				TEST_TARGET_NAME = Arthegall;
+			};
+			name = Release;
+		};
+		5E5A7B7E3E8CCDF971082A41 /* ArthegallUITests Configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+							CCB125F9BD5DE3998297FBCF /* ArthegallUITests Debug */,
+							A34C0F113795891E6CE405C6 /* ArthegallUITests Release */,
+						);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		207E3999728051038F778C91 /* OperatorTests.swift in ArthegallUITests */ = {
+			isa = PBXBuildFile;
+			fileRef = BD114E2EE95FD8B33EEDD08D /* OperatorTests.swift */;
+		};
+		B7DBD10BD78F54B59A591A7A /* Client.swift in ArthegallUITests */ = {
+			isa = PBXBuildFile;
+			fileRef = CFA8E71BA031AC74ADEBE9CB /* Client.swift */;
+		};
+		73F80C1D865BADD6993AD362 /* Operations.swift in ArthegallUITests */ = {
+			isa = PBXBuildFile;
+			fileRef = 7FADFE81EB4AC4BC36176F76 /* Operations.swift */;
+		};
+		E345703F8D774A65CC689A81 /* Services.swift in ArthegallUITests */ = {
+			isa = PBXBuildFile;
+			fileRef = 1200156F9FDB3A662D94CF69 /* Services.swift */;
+		};
+		B8345FDE1150BC73B9E48E2D /* Socket.m in ArthegallUITests */ = {
+			isa = PBXBuildFile;
+			fileRef = 2060B1229FC028DFB33E59B3 /* Socket.m */;
+		};
+		5B8E90F8D43C6B7D9BB59237 /* ArthegallUITests Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+							207E3999728051038F778C91 /* OperatorTests.swift in ArthegallUITests */,
+							B7DBD10BD78F54B59A591A7A /* Client.swift in ArthegallUITests */,
+							73F80C1D865BADD6993AD362 /* Operations.swift in ArthegallUITests */,
+							E345703F8D774A65CC689A81 /* Services.swift in ArthegallUITests */,
+							B8345FDE1150BC73B9E48E2D /* Socket.m in ArthegallUITests */,
+						);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		02B7C3AA3F51E4EBF15ACDD4 /* ArthegallUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5E5A7B7E3E8CCDF971082A41 /* ArthegallUITests Configurations */;
+			buildPhases = (
+							5B8E90F8D43C6B7D9BB59237 /* ArthegallUITests Sources */,
+						);
+			buildRules = ();
+			dependencies = (
+							80B3971C01DC6509F9529601 /* App dependency */,
+						);
+			name = ArthegallUITests;
+			productName = ArthegallUITests;
+			productReference = 74C7C7BF9BE975D70640986D /* ArthegallUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		D4EF45E84CF858B79B15BDBF /* ArthegallTests Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_BUNDLE_IDENTIFIER = org.arthegall.mac.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				GENERATE_INFOPLIST_FILE = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				MARKETING_VERSION = 0.1.0;
+			};
+			name = Debug;
+		};
+		204D568A63F205B2494AB107 /* ArthegallTests Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_BUNDLE_IDENTIFIER = org.arthegall.mac.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				GENERATE_INFOPLIST_FILE = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				MARKETING_VERSION = 0.1.0;
+			};
+			name = Release;
+		};
+		3713CC29123FE095FFA148C0 /* ArthegallTests Configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+							D4EF45E84CF858B79B15BDBF /* ArthegallTests Debug */,
+							204D568A63F205B2494AB107 /* ArthegallTests Release */,
+						);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		134EAF93E76A97AB01E1B375 /* OperatorIntegrationTests.swift in ArthegallTests */ = {
+			isa = PBXBuildFile;
+			fileRef = 2572B5DAAB1CE0B6A619203F /* OperatorIntegrationTests.swift */;
+		};
+		1692F8F6373A7245A993B01F /* Client.swift in ArthegallTests */ = {
+			isa = PBXBuildFile;
+			fileRef = CFA8E71BA031AC74ADEBE9CB /* Client.swift */;
+		};
+		AC6AFEF384631A1074431480 /* Operations.swift in ArthegallTests */ = {
+			isa = PBXBuildFile;
+			fileRef = 7FADFE81EB4AC4BC36176F76 /* Operations.swift */;
+		};
+		081EC63063F04D5529C82B82 /* Services.swift in ArthegallTests */ = {
+			isa = PBXBuildFile;
+			fileRef = 1200156F9FDB3A662D94CF69 /* Services.swift */;
+		};
+		F254FBAC894F9B790E705D43 /* Socket.m in ArthegallTests */ = {
+			isa = PBXBuildFile;
+			fileRef = 2060B1229FC028DFB33E59B3 /* Socket.m */;
+		};
+		7A30E006E6F5B8F01BEA0B07 /* ArthegallTests Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+							134EAF93E76A97AB01E1B375 /* OperatorIntegrationTests.swift in ArthegallTests */,
+							1692F8F6373A7245A993B01F /* Client.swift in ArthegallTests */,
+							AC6AFEF384631A1074431480 /* Operations.swift in ArthegallTests */,
+							081EC63063F04D5529C82B82 /* Services.swift in ArthegallTests */,
+							F254FBAC894F9B790E705D43 /* Socket.m in ArthegallTests */,
+						);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		47E2BBE81DA0F864BB531A3B /* ArthegallTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 3713CC29123FE095FFA148C0 /* ArthegallTests Configurations */;
+			buildPhases = (
+							7A30E006E6F5B8F01BEA0B07 /* ArthegallTests Sources */,
+						);
+			buildRules = ();
+			dependencies = (
+							80B3971C01DC6509F9529601 /* App dependency */,
+						);
+			name = ArthegallTests;
+			productName = ArthegallTests;
+			productReference = 56AC576732AAADF12F6DDFF9 /* ArthegallTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		F6F4DA8D93E88A08220E03B7 /* Project */ = {
+			isa = PBXProject;
+			attributes = { LastUpgradeCheck = 1600; };
+			buildConfigurationList = 52382992B572ED175561B3B2 /* Project Configurations */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			knownRegions = (en, Base);
+			mainGroup = 179F2225059AAC9EC2BB31FD /* Main group */;
+			productRefGroup = FE0A091FDBFB3E9C31B7A1BD /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+							E7C054AFB7B8DEA2B353A5EC /* Arthegall */,
+							02B7C3AA3F51E4EBF15ACDD4 /* ArthegallUITests */,
+							47E2BBE81DA0F864BB531A3B /* ArthegallTests */,
+						);
+		};
+	};
+	rootObject = F6F4DA8D93E88A08220E03B7 /* Project */;
+}

@@ -1,15 +1,84 @@
 # Arthegall
 
-Arthegall runs coding sessions on machines you own. A command-line control plane queues work, and a runner on each machine drives the installed Codex or Claude Code harness. The operator can follow conversation and tool activity, answer approvals, queue follow-ups, steer an active turn, interrupt a turn, and end a session.
+Arthegall runs coding sessions on machines you own. A background control plane queues work, and a runner on each machine drives the installed Codex or Claude Code harness. The operator can follow conversation and tool activity, answer approvals, queue follow-ups, steer an active turn, interrupt a turn, and end a session.
 
-## Install by machine role
+## Mac app
 
-Arthegall uses one npm workspace with two programs. Both run on macOS or Linux with Node.js 24.13 or later. Each program depends on `@arthegall/shared`, which contains the pairing challenge format, prompt command classification, SQLite helpers, and process lock. Each program owns its database schema. The control plane stores projects, the command queue, and session history. Each runner stores its harness sessions, command receipts, and local event journal.
+Run Arthegall on the control-plane Mac under the account that owns the service, or connect from another Mac over the LAN or tailnet. Local connections use the private operator socket. Remote connections use authenticated HTTPS. Runners can stay on other machines.
 
-| Machine | Package and executable | Local requirements |
+To build from this checkout, install Xcode and Node.js 24.13 or later, then run:
+
+```sh
+npm ci
+npm run build:mac
+```
+
+Open **Arthegall.app** in `dist`. To run from Xcode after `npm ci`, open `mac/Arthegall.xcodeproj`, select the **Arthegall** scheme and **My Mac**, and press **⌘R**. The app requires macOS 14 or later and includes both JavaScript services and their dependencies. Starting services from the app uses the locally installed Node executable. A new control plane also needs OpenSSL with `req -addext`, or a certificate and key supplied in Setup.
+
+1. In **Setup**, choose the control-plane state directory. The default is `~/.arthegall/control`. For an existing running service, choose **Save settings and connect**. For a new or stopped installation, choose **Start control plane**. Set the listen address, port, and TLS hostname before the first start if remote runners will connect.
+2. For a local runner, install and sign in to your coding harness. Choose **Start local runner**, then **Pair local runner** when the code appears. For a remote runner, enter its code under **Runners → Pair runner**. Runner status shows when replay has finished and the runner is ready.
+3. Under **Projects**, add the runner and its working directories. Under **Agents**, add a name and standing instructions or import the instructions from a UTF-8 file.
+4. Use **Sessions → Launch session** for a conversation, or **Assignments → Create assignment** for work that can span conversations. Select a session to follow activity. Use its current turn and pending requests to steer, interrupt, approve, or deny. **Commands** shows queued work and delivery outcomes.
+5. Use **Schedules** to schedule a launch or follow-up, preview upcoming occurrences, and inspect occurrence history. Assignment completion and withdrawal also close linked sessions and cancel future work for that assignment.
+
+Choose a record to prefill its actions. Reference fields accept an ID or a choice from the control plane. A session launch can also target a runner directory directly. Launch forms include model, effort and harness-specific permissions. History supports a starting sequence and continuous updates. If a reply is lost, **Retry saved request** resends the original request ID and arguments.
+
+Quitting the app leaves services running in the current macOS login session. **Stop** in Setup unloads a service started by the app. To switch an existing installation to app-managed services, stop its previous service owner and select the same state directories before starting. Keep the runner directory on its original machine to preserve its identity and native session references.
+
+## Connect from another Mac
+
+1. On the control-plane Mac, open **Setup → This Mac**. The default **Listen address** is loopback. To keep a local runner connected on loopback while accepting LAN or tailnet connections, use `0.0.0.0` (all IPv4 interfaces). To restrict listening to one interface, enter its LAN or Tailscale IP and point runners at a reachable address covered by the server certificate. Stop the running control plane before editing its settings, then start it with the new settings. If a service manager owns it, update and restart that service.
+2. Expand **Remote Mac access**, enter a name for the client and the HTTPS URL it can reach, then choose **Export connection file…**. For example, use `https://control.local:7843` on the LAN or `https://control.example-tailnet.ts.net:7843` on the tailnet. Use the configured port. The host firewall and any tailnet access policy must allow that client to reach the listener.
+3. Transfer the file privately. On the other Mac, open **Arthegall → Setup → Remote server → Import connection file…**, select it, and click **Connect**. The client only needs the app. It remembers the connection and can manage runners, sessions, approvals, projects, agents, assignments and schedules. Starting and stopping the host services and managing access remain available on the control-plane Mac.
+
+Each file grants full operator access and pins the control plane’s TLS certificate. Export one file per client so you can revoke its access individually under **Remote Mac access**. To switch between LAN and tailnet routes to the same server, edit **Server address** and click **Connect**. After replacing the server certificate, revoke the old profiles and export new ones.
+
+## Projects, agents and assignments
+
+The primary directory is the session’s working directory. Each session keeps its own conversation and a snapshot of all launch paths. The runner checks the directories when it launches the session. Codex receives the workspace roots and Claude receives the additional directories through `--add-dir`.
+
+**Projects** lists active and archived projects. Select a project to edit its name and directories or archive it.
+
+Adding the same normalized primary path on the same runner returns its existing project, restoring it if archived. The saved name and additional paths are preserved. Paths are normalized lexically on the control plane, so symlink aliases can identify distinct projects. Additional directories can belong to multiple projects.
+
+Edits apply to future sessions, including sessions created by future schedule occurrences. Archiving blocks new launches. Existing sessions and queued launches keep their saved paths. While the project is archived, scheduled launch attempts record a failed occurrence. Adding the project again allows later occurrences to run.
+
+A named agent supplies standing instructions. Active names are unique ignoring case. Editing the name or prompt advances its revision. Each session saves a snapshot of the agent when the control plane accepts the launch. Queued launches, follow-ups and resumed sessions use that snapshot. A scheduled launch uses the revision current when each occurrence creates its session. If the agent is archived, the occurrence records a failure and later occurrences can run after restoration.
+
+An assignment gives a named agent responsibility for an outcome in a project. Creating it saves the instructions verbatim and queues the first session. Select an assignment to see its instructions, progress and linked sessions. Filter by project, agent or both. Finishing a turn leaves the assignment open. To continue the same conversation, send a follow-up. To start a fresh conversation with the original instructions and agent, select the assignment when launching or scheduling a new session in that project.
+
+Complete an assignment when its outcome has been delivered. Withdraw it to remove it from the list. Both actions cancel future assigned work and request that the linked sessions end. Completed assignments remain in the list. A withdrawn assignment’s history remains available through **Inspect by ID**.
+
+## Session settings
+
+Choose session settings when launching a session, creating an assignment, or scheduling a launch. Each session keeps its settings across follow-ups and runner restarts. A scheduled launch applies its settings to each new session.
+
+| Option | Harness | Values and behavior |
 |---|---|---|
-| Control-plane host | `@arthegall/control-plane` installs `arthegall` for the server and operator commands | OpenSSL with `req -addext` to generate a certificate, or supply a certificate and key |
-| Runner host | `@arthegall/runner` installs `arthegall-runner` | Install and sign in to each coding harness this machine will offer |
+| Model | Both | Model identifier accepted by the installed harness. Claude also accepts aliases such as `sonnet`. Omitting it uses the harness default. |
+| Effort | Both | Use a level supported by the selected model. Codex receives the level on each turn. Claude accepts `low`, `medium`, `high`, `xhigh`, or `max`. Omitting it uses the harness default. |
+| Approval policy | Codex | When to request approval. Choose `untrusted`, `on-request` (default), or `never`. The session uses the workspace-write sandbox. |
+| Approval reviewer | Codex | Route requests to the operator with `user` (default) or to Codex automatic review with `auto_review`. |
+| Permission mode | Claude | Choose `manual`, `acceptEdits`, `plan`, `auto`, `dontAsk`, or `bypassPermissions`. Omitting it uses the harness configuration. |
+| Permission prompts | Claude | `host` (default) routes outstanding requests to the operator. `none` denies actions that would prompt. |
+
+Model availability and managed permissions depend on the runner's harness. Configured launches wait for a runner with session settings support. Other sessions can continue while they wait.
+
+Steer sends an instruction to the selected active turn. Codex accepts it through its App Server. Claude picks it up after a tool returns or as the turn finishes. If the turn ends before delivery, the command reports failure. Send a follow-up to queue a new turn. Stop interrupts the selected turn and retains the queue. End closes the session and cancels queued work.
+
+## Schedules
+
+Schedule a follow-up for work that needs an existing conversation, or a launch for a fresh conversation each time. For a one-off, enter a delay such as `5m` or a future ISO timestamp with an explicit offset. Recurring schedules accept a 24-hour local time and a day selection such as `weekdays` or `mon,wed`. The app defaults to the Mac’s time zone and shows the next three occurrences with their offsets. A repeated local time runs once at the earlier instant. A time in a spring-forward gap moves forward by the size of the gap.
+
+For recurring schedules, **latest** is the default. If several checks become due before the runner can take them, the latest one waits and older unstarted checks appear as skipped. With **backfill**, each due time is retained and released oldest first. Each prompt includes its scheduled date, time, and zone. A delayed one-off remains pending. The control plane checks due times on startup, on reconnect, and on a one-second timer while serving.
+
+Schedule history links each occurrence to its command and session as soon as it enters the queue. The `commandStatus` field shows delivery status, and `status` tracks the occurrence through the harness turn. An uncertain delivery waits for reconciliation. If a delivered turn ends without a verifiable result, history shows `unconfirmed`. Select the linked session to inspect its activity and output.
+
+Editing replaces the future timing rule and retains the zone and recurring missed-work policy unless overridden. Each occurrence already due keeps its original policy, including reports waiting for backfill. Canceling a schedule withdraws locally queued occurrences and preserves history. Work already dispatched follows normal runner recovery. Ending a session also cancels schedules that send follow-ups to it. A recurring launch schedule survives the end of an individual session it created.
+
+## Headless services and remote runners
+
+The Mac app replaces the `arthegall` operator executable. Existing installations can keep their state directories. If the control plane was previously started with `arthegall serve`, start it from Setup or change the service manager’s executable to `arthegall-control` and remove the `serve` argument. Its directory, listener and TLS options are the same. The runner executable remains `arthegall-runner`. Each headless service runs on macOS or Linux with Node.js 24.13 or later.
 
 Build the installation archives on a development machine from the repository root.
 
@@ -35,183 +104,23 @@ npm install --global --prefix "$HOME/.local" ./arthegall-shared-*.tgz ./arthegal
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-Follow [Run on separate machines](#run-on-separate-machines) to connect the hosts.
-
-## Try it on one machine
-
-Use this setup for development when both roles share a machine. Install the requirements for both roles, then run the commands from the checkout.
-
-Install the workspace dependencies once. In each development terminal, add the workspace executables to your path.
+For a remote runner, configure the control plane’s listen address and TLS hostname in Setup before its first start, or supply an existing certificate and key. Transfer the **public certificate** to the runner through a trusted channel. Start the runner on its host, then enter the displayed code under **Runners → Pair runner**.
 
 ```sh
-npm ci
-export PATH="$PWD/node_modules/.bin:$PATH"
+arthegall-runner --name workstation --url wss://control.example.net:7843/runner --ca /path/to/server.crt
 ```
 
-Start `arthegall serve` in the first terminal. In a second terminal, start the runner. The first launch creates its key and prints a short-lived pairing code.
-
-```sh
-arthegall-runner --name workstation \
-  --url wss://localhost:7843/runner \
-  --ca ~/.arthegall/control/server.crt
-```
-
-In a third terminal, approve that code and list the runner and its available harnesses.
-
-```sh
-arthegall pair PAIRING_CODE
-arthegall runners
-```
-
-The runner listing reports `connectionState`. A connected runner first shows `catching_up` while it replays activity and reconciles commands, then `ready` when dispatch can resume. A paired runner can also show `offline` or `incompatible` with an upgrade hint.
-
-## Projects and sessions
-
-Add a project on a paired runner. Supply a display name, an absolute primary directory on that machine, and any additional directories the harness should receive. Use the returned project ID for launches. The launch returns both a command ID and a session ID.
-
-```sh
-arthegall project add RUNNER_ID "Example" /work/server /work/client /work/shared
-arthegall launch PROJECT_ID codex "Explain how the server and client fit together."
-arthegall sessions PROJECT_ID
-arthegall history SESSION_ID --follow
-```
-
-The primary directory is the session’s working directory. Each session keeps its own conversation and a snapshot of all launch paths. The runner checks the directories when it launches the session. Codex receives the workspace roots and Claude receives the additional directories through `--add-dir`.
-
-| Project operation | Command |
-|---|---|
-| List projects, including archived ones | `arthegall project list` |
-| Replace the name and complete path list | `arthegall project edit PROJECT_ID "New name" /work/server /work/shared` |
-| Archive a project | `arthegall project archive PROJECT_ID` |
-
-Adding the same normalized primary path on the same runner returns its existing project, restoring it if archived. The saved name and additional paths are preserved. Paths are normalized lexically on the control plane, so symlink aliases can identify distinct projects. Additional directories can belong to multiple projects.
-
-Edits apply to future sessions, including sessions created by future schedule occurrences. Archiving blocks new launches. Existing sessions and queued launches keep their saved paths. While the project is archived, scheduled launch attempts record a failed occurrence. Adding the project again allows later occurrences to run.
-
-On upgrade, existing sessions and launch schedules gain a project for their runner and primary path. The original `launch RUNNER_ID HARNESS DIRECTORY "PROMPT"` form still works, including in schedules. It resolves or creates the project for that runner and directory.
-
-Use `claude` as the harness name to start a Claude Code session. The history command prints JSON lines in follow mode. Ctrl-C stops the viewer. The session continues on its machine.
-
-### Agents
-
-Define a named agent once on the control plane and select it when launching a session on any project or compatible runner.
-
-```sh
-arthegall agent add "Reviewer" --prompt "Lead with the most consequential finding."
-arthegall agent list
-arthegall launch PROJECT_ID codex "Review the latest changes" --agent AGENT_ID
-arthegall sessions --agent AGENT_ID
-arthegall session show SESSION_ID
-```
-
-Use `--prompt-file PATH` to read multiline instructions from a file on the operator's machine. The control plane saves the text, including its formatting. The name labels the session. The prompt supplies its standing instructions. The harness, model and permissions are selected separately at launch.
-
-| Operation | Command |
-|---|---|
-| Inspect the current name, revision and instructions | `arthegall agent show AGENT_ID` |
-| Change the prompt or name, or both | `arthegall agent edit AGENT_ID --prompt-file reviewer.md --name "Reviewer"` |
-| Archive or restore a definition | `arthegall agent archive AGENT_ID` or `arthegall agent restore AGENT_ID` |
-| Find this agent’s sessions in a project | `arthegall sessions PROJECT_ID --agent AGENT_ID` |
-
-Active names are unique ignoring case. Editing the name or prompt advances the revision. Each session saves its agent's ID, name, revision and instructions when the control plane accepts the launch. Queued launches, follow-ups and resumed sessions use that snapshot. Use `session show` to inspect it. Archived agents appear in `agent list` with their status and can still be used to find earlier sessions.
-
-A scheduled launch accepts the same `--agent` option. Each occurrence uses the agent revision current when its session is created, including during backfill. If the agent is archived, the occurrence records a failure and a later occurrence can run after restoration. A scheduled send uses its target session’s saved instructions.
-
-The runner inventory reports `agentInstructions` for each available harness. Input for an agent session waits for a compatible runner and harness. Inspect `arthegall commands SESSION_ID` for the reason.
-
-### Assignments
-
-Use an assignment to give a named agent responsibility for an outcome in a project. Creation saves your instructions verbatim and queues the first session. The response includes `id` for the assignment, `session` for its first conversation and `command` for the queued launch. Use the assignment ID to track the work and the session ID to follow the conversation or answer an approval.
-
-```sh
-arthegall assignment create PROJECT_ID codex --agent AGENT_ID \
-  "Investigate ticket 42 and report which change introduced the regression."
-arthegall assignment list
-arthegall assignment list --project PROJECT_ID --agent AGENT_ID
-arthegall assignment inspect ASSIGNMENT_ID
-```
-
-`list` summarizes current assignments and accepts either filter independently. Use `inspect` for the full instructions, current status, latest reported activity and linked sessions. A session can finish its turn while the assignment stays open.
-
-Use `send` to continue the existing conversation. To continue in a fresh session, supply `--assignment` on a launch in the assignment's project. The new session uses the assignment's agent and receives the original instructions alongside your follow-up. When you also supply `--agent`, it must match the assignment's agent.
-
-```sh
-arthegall launch PROJECT_ID codex "Review the newly attached logs." --assignment ASSIGNMENT_ID
-arthegall schedule create launch PROJECT_ID codex "Check the CI result." \
-  --assignment ASSIGNMENT_ID --in 10m
-```
-
-Use `arthegall assignment complete ASSIGNMENT_ID` when the agent has fulfilled the assignment. Completed assignments appear in `list` and `inspect` with their final status. To withdraw an assignment, use `arthegall assignment delete ASSIGNMENT_ID`. Withdrawn assignments disappear from the list and can still be inspected by ID.
-
-Both commands cancel future launches and follow-ups for the assignment and request that its linked sessions end. Files and merge requests the agent already created stay available.
-
-### Session settings
-
-Use the same options with `launch`, `assignment create` and `schedule create launch`. Each session keeps its choices across follow-ups and runner restarts. A scheduled launch applies its saved choices to every new session. See the requested values under `settings` in `arthegall sessions`.
-
-```sh
-arthegall launch PROJECT_ID codex "Review the changes" --model MODEL_ID --effort high --approval-policy on-request --approval-reviewer user
-arthegall launch PROJECT_ID claude "Review the changes" --model sonnet --effort high --permission-mode plan
-```
-
-| Option | Harness | Values and behavior |
-|---|---|---|
-| `--model` | Both | Model identifier accepted by the installed harness. Claude also accepts aliases such as `sonnet`. Omitting it uses the harness default. |
-| `--effort` | Both | Use a level supported by the selected model. Codex receives the level on each turn. Claude accepts `low`, `medium`, `high`, `xhigh`, or `max`. Omitting it uses the harness default. |
-| `--approval-policy` | Codex | When to request approval. Choose `untrusted`, `on-request` (default), or `never`. The session uses the workspace-write sandbox. |
-| `--approval-reviewer` | Codex | Route requests to the operator with `user` (default) or to Codex automatic review with `auto_review`. |
-| `--permission-mode` | Claude | Choose `manual`, `acceptEdits`, `plan`, `auto`, `dontAsk`, or `bypassPermissions`. Omitting it uses the harness configuration. |
-| `--permission-prompts` | Claude | `host` (default) routes outstanding requests to the operator. `none` denies actions that would prompt. |
-
-Model availability and managed permissions depend on the runner's harness. Configured launches wait for a runner with session settings support. Other sessions can continue while they wait.
-
-| Operation | Command |
-|---|---|
-| See session states, active turn IDs, and outstanding approval requests | `arthegall sessions` |
-| Steer the named active turn | `arthegall steer SESSION_ID TURN_ID "Updated instruction"` |
-| Queue a follow-up | `arthegall send SESSION_ID "Your prompt"` |
-| Inspect delivery status | `arthegall commands SESSION_ID` |
-| Read new activity after a saved sequence number | `arthegall history SESSION_ID --after 42` |
-| Answer a specific approval request | `arthegall approve SESSION_ID REQUEST_ID` or `deny SESSION_ID REQUEST_ID` |
-| Cancel a queued prompt | `arthegall cancel COMMAND_ID` |
-| Stop a particular turn and retain the queue | `arthegall stop SESSION_ID TURN_ID` |
-| Close a session and cancel queued work | `arthegall end SESSION_ID` |
-
-The `steering` field shows `native` for a live Codex turn, `callback` for a controlled Claude turn, and `unavailable` when steering cannot currently be delivered. Older runners may omit this field. Use the `turn` from `sessions` when issuing a steer. Codex accepts it through its App Server. Claude picks it up after a tool returns or when it is about to finish the turn. If the target ends before delivery, the command reports failure. Use `send` when you want a new turn.
-
-Assignment, project and session actions accept an optional `--command-id` (UUID v4). Generate it before submission if a script must survive a lost reply. Retry the same action and arguments with the same ID to recover the original response, including the assignment and session IDs for an assignment creation. Use a fresh ID for a second intentional submission. The CLI generates an ID by default and prints it on request failure. Read current delivery status with `arthegall commands SESSION_ID`.
-
-## Schedule sessions and follow-ups
-
-The control plane keeps schedules in its SQLite database. Use a scheduled `send` for a follow-up that needs an existing conversation. Use a scheduled `launch` for work that should start with a fresh conversation each time.
-
-```sh
-arthegall schedule create send SESSION_ID "Check whether the build finished" --in 5m
-arthegall schedule create launch PROJECT_ID codex "Review yesterday's activity" \
-  --time 08:00 --days weekdays --zone America/Los_Angeles --missed backfill
-arthegall schedule list
-arthegall schedule history SCHEDULE_ID
-arthegall schedule edit SCHEDULE_ID --time 09:30 --days mon,wed,fri
-arthegall schedule cancel SCHEDULE_ID
-```
-
-Use `--at 2027-01-15T08:00:00-08:00` for an exact future time. Delays accept positive whole seconds, minutes, hours, or days (`s`, `m`, `h`, `d`). Recurring schedules use 24-hour local time. Omitting `--days` selects every day. The CLI saves its local time zone unless you supply `--zone`. Create and edit show the next three occurrences with their offsets. A repeated local time runs once at the earlier instant. A time in a spring-forward gap moves forward by the size of the gap for that occurrence.
-
-For recurring schedules, `--missed latest` is the default. If several checks become due before the runner can take them, the latest one waits and older unstarted checks appear as skipped. With `--missed backfill`, each due time is retained and released oldest first. Each prompt includes its scheduled date, time, and zone. A delayed one-off remains pending. The control plane checks due times on startup, on reconnect, and on a one-second timer while serving.
-
-Schedule history links each occurrence to its command and session as soon as it enters the queue. The `commandStatus` field shows delivery status, and `status` tracks the occurrence through the harness turn. An uncertain delivery waits for reconciliation. If a delivered turn ends without a verifiable result, history shows `unconfirmed`. Use `arthegall history SESSION_ID` to inspect the activity and output.
-
-Editing replaces the future timing rule and retains the zone and recurring missed-work policy unless overridden. Each occurrence already due keeps its original policy, including reports waiting for backfill. Canceling a schedule withdraws locally queued occurrences and preserves history. Work already dispatched follows normal runner recovery. Ending a session also cancels schedules that send follow-ups to it. A recurring launch schedule survives the end of an individual session it created.
-
-## Run on separate machines
-
-Run the CLI and control plane under the same OS account on the control-plane machine. Operator commands use a private Unix socket. Each runner needs its runner package and the harnesses it will operate.
-
-The control plane listens on loopback by default. On the **first** start of a new control-plane directory, use `arthegall serve --listen 0.0.0.0 --name control.example.net` to generate a certificate for the DNS name runners will use. Alternatively pass `--cert PATH --key PATH` for an existing TLS certificate. Copy the generated **public certificate** to the runner over a trusted channel, then run `arthegall-runner --url wss://control.example.net:7843/runner --ca /path/to/server.crt`. A publicly trusted certificate can use the default trust store. Pair the runner using the operator CLI as above.
-
-Subsequent starts use `arthegall-runner` with the same state directory. The URL, trust certificate, and runner key are saved there. The control plane and runner default to `~/.arthegall/control` and `~/.arthegall/runner`. Use `--dir`, `ARTHEGALL_CONTROL_DIR`, or `ARTHEGALL_RUNNER_DIR` to select separate durable directories. Keep each runner directory on its original machine. It holds the installation identity, command records, native session references, and conversation history. A fresh runner directory requires pairing as a new installation.
+A publicly trusted server certificate can use the default trust store. On subsequent starts the runner reads its URL, certificate and identity from its saved state. The default directories are `~/.arthegall/control` and `~/.arthegall/runner`. Both services accept `--dir` and their respective `ARTHEGALL_CONTROL_DIR` or `ARTHEGALL_RUNNER_DIR` environment variables.
 
 ## Validation
+
+On a Mac with an unlocked graphical session, run the native integration and UI tests from the shared **Arthegall** Xcode scheme. macOS may request authentication to enable UI automation. Both suites use temporary state directories and a synthetic harness. The integration suite exercises the operator actions, restarts the services, and reopens the application. The UI suite drives Setup, pairing, project and agent creation, session launch, a follow-up, and request recovery.
+
+```sh
+xcodebuild -project mac/Arthegall.xcodeproj -scheme Arthegall -destination 'platform=macOS' -parallel-testing-enabled NO test
+```
+
+Run the backend suite from the repository root.
 
 ```sh
 npm test

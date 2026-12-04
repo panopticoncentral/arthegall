@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { spawn, execFile } from "node:child_process";
 import { randomUUID, generateKeyPairSync, sign } from "node:crypto";
 import https from "node:https";
+import http from "node:http";
 import WebSocket, { WebSocketServer } from "ws";
 import { once } from "node:events";
 import {
@@ -113,21 +114,22 @@ test("paired runner journals model activity across a control-plane outage and re
     assert.equal(existsSync(join(prefix, "bin", otherBin)), false);
     return join(prefix, "bin", binName);
   }
-  const cli = await install(
+  const controlService = await install(
     "control-plane",
-    "arthegall",
+    "arthegall-control",
     "runner",
     "arthegall-runner",
   );
+  assert.equal(existsSync(join(dirname(controlService), "arthegall")), false);
   const runnerCli = await install(
     "runner",
     "arthegall-runner",
     "control-plane",
-    "arthegall",
+    "arthegall-control",
   );
   // Give each host only the runtime tools it needs. Neither can find the
   // other executable, and the control plane cannot discover a coding harness.
-  const controlBin = dirname(cli);
+  const controlBin = dirname(controlService);
   const runnerBin = dirname(runnerCli);
   for (const bin of [controlBin, runnerBin])
     symlinkSync(process.execPath, join(bin, "node"));
@@ -146,14 +148,56 @@ test("paired runner journals model activity across a control-plane outage and re
     HOME: runner,
     PATH: fixtures + delimiter + runnerBin,
   };
-  async function command(...args) {
-    const { stdout } = await exec(cli, args, { cwd: root, env, timeout: 5000 });
-    return JSON.parse(stdout);
+  function read(op, args = {}) {
+    return new Promise((resolve, reject) => {
+      const req = http.request(
+        { socketPath: join(control, "admin.sock"), method: "POST" },
+        (res) => {
+          let body = "";
+          res.setEncoding("utf8");
+          res.on("error", reject);
+          res.on("data", (chunk) => (body += chunk));
+          res.on("end", () => {
+            try {
+              const value = JSON.parse(body);
+              if (res.statusCode !== 200) throw Error(value.error);
+              resolve(value);
+            } catch (error) {
+              reject(error);
+            }
+          });
+        },
+      );
+      req.on("error", reject);
+      req.end(JSON.stringify({ op, ...args }));
+    });
   }
-  const server = service(cli, ["serve", "--port", "0"], env);
+  const submit = (action, args) =>
+    read("submit", { action, commandId: randomUUID(), ...args });
+  const server = service(controlService, ["--port", "0"], env);
   const port = (await until(() => server.log.match(/port: (\d+)/)))[1];
   const ca = join(root, "runner-ca.crt");
   copyFileSync(join(control, "server.crt"), ca);
+  async function networkStatus(op, token) {
+    const request = https.request({
+      hostname: "127.0.0.1", port, ca: readFileSync(ca), path: "/operator", method: "POST",
+      headers: token ? { authorization: "Bearer " + token } : {},
+    });
+    const response = once(request, "response");
+    request.end(JSON.stringify({ op }));
+    const [res] = await response;
+    res.resume();
+    return res.statusCode;
+  }
+  const device = await read("operator-device-add", { name: "Remote Mac" });
+  assert.equal(await networkStatus("runners"), 401);
+  assert.equal(await networkStatus("runners", "x".repeat(43)), 401);
+  assert.equal(await networkStatus("runners", device.token), 200);
+  for (const op of ["operator-device-add", "operator-device-revoke", "operator-device-list"]) {
+    assert.equal(await networkStatus(op, device.token), 403);
+  }
+  await read("operator-device-revoke", { id: device.id });
+  assert.equal(await networkStatus("runners", device.token), 401);
   const client = service(
     runnerCli,
     [
@@ -171,67 +215,57 @@ test("paired runner journals model activity across a control-plane outage and re
   const code = (
     await until(() => client.log.match(/Pairing code: ([a-f0-9]+)/))
   )[1];
-  const { id } = await command("pair", code);
+  const { id } = await read("pair", { code });
   await until(async () =>
-    (await command("runners"))[0].harnesses.some(
+    (await read("runners"))[0].harnesses.some(
       (h) => h.name === "claude" && h.status === "available",
     ),
   );
   const extra = [join(root, "shared lib"), join(root, "client")];
   for (const path of extra) mkdirSync(path);
-  const project = await command("project", "add", id, "Example", cwd, ...extra);
-  const promptFile = join(root, "reviewer.txt");
+  const project = await submit("project-add", {
+    runner: id,
+    name: "Example",
+    cwd,
+    additionalDirs: extra,
+  });
   const prompt = "Review changes.\nPreserve indentation.\n";
-  writeFileSync(promptFile, prompt);
-  const agent = await command(
-    "agent",
-    "add",
-    "Reviewer",
-    "--prompt-file",
-    promptFile,
-  );
+  const agent = await submit("agent-add", { name: "Reviewer", prompt });
   const launchId = randomUUID();
-  const launchArgs = [
-    "launch",
-    project.id,
-    "claude",
-    "Synthetic prompt",
-    "--agent",
-    agent.id,
-    "--model",
-    "sonnet",
-    "--effort",
-    "high",
-    "--permission-mode",
-    "manual",
-    "--permission-prompts",
-    "host",
-    "--command-id",
-    launchId,
-  ];
+  const launchArgs = {
+    project: project.id,
+    harness: "claude",
+    text: "Synthetic prompt",
+    agentId: agent.id,
+    commandId: launchId,
+    settings: {
+      model: "sonnet",
+      effort: "high",
+      permissionMode: "manual",
+      permissionPrompts: "host",
+    },
+  };
   const [first, duplicate] = await Promise.all([
-    command(...launchArgs),
-    command(...launchArgs),
+    submit("launch", launchArgs),
+    submit("launch", launchArgs),
   ]);
   assert.deepEqual(duplicate, first);
   assert.equal(first.id, launchId);
-  await command(
-    "agent",
-    "edit",
-    agent.id,
-    "--name",
-    "Inspector",
-    "--prompt",
-    "New instructions",
-  );
-  await command("agent", "archive", agent.id);
+  await submit("agent-edit", {
+    name: "Inspector",
+    prompt: "New instructions",
+    id: agent.id,
+  });
+  await submit("agent-archive", { id: agent.id });
   assert.deepEqual(
-    (await command("sessions", project.id, "--agent", agent.id))[0].agent,
+    (
+      await read("agent-sessions", { agentId: agent.id, project: project.id })
+    )[0].agent,
     { id: agent.id, name: "Reviewer", revision: 1 },
   );
-  assert.deepEqual(await command("sessions", "--agent", randomUUID()), []);
+  assert.deepEqual(await read("agent-sessions", { agentId: randomUUID() }), []);
   assert.equal(
-    (await command("session", "show", first.session)).agent.prompt,
+    (await read("session-show", { id: first.session })).agent.prompt,
     prompt,
   );
   assert.deepEqual(first.settings, {
@@ -241,40 +275,43 @@ test("paired runner journals model activity across a control-plane outage and re
     permissionPrompts: "host",
   });
   await assert.rejects(
-    command(...launchArgs.map((arg) => (arg === "high" ? "low" : arg))),
+    submit("launch", {
+      ...launchArgs,
+      settings: { ...launchArgs.settings, effort: "low" },
+    }),
     /different input/,
   );
   await assert.rejects(
-    command(
-      "launch",
-      project.id,
-      "claude",
-      "Bad settings",
-      "--approval-policy",
-      "never",
-    ),
+    submit("launch", {
+      project: project.id,
+      harness: "claude",
+      text: "Bad settings",
+      settings: { approvalPolicy: "never" },
+    }),
     /not a claude session setting/,
   );
   await assert.rejects(
-    command("send", first.session, "Follow-up", "--model", "opus"),
-    /require launch/,
+    submit("send", {
+      session: first.session,
+      text: "Follow-up",
+      settings: { model: "opus" },
+    }),
+    /require a launch/,
   );
   await assert.rejects(
-    command(
-      "launch",
-      project.id,
-      "claude",
-      "Different",
-      "--command-id",
-      launchId,
-    ),
+    submit("launch", {
+      commandId: launchId,
+      project: project.id,
+      harness: "claude",
+      text: "Different",
+    }),
     /different input/,
   );
   assert.deepEqual(
-    (await command("sessions", project.id)).map((s) => s.id),
+    (await read("sessions", { project: project.id })).map((s) => s.id),
     [first.session],
   );
-  assert.equal((await command("project", "list"))[0].id, project.id);
+  assert.equal((await read("project-list"))[0].id, project.id);
   await until(() => existsSync(join(cwd, "started")));
   function workerArgs() {
     return JSON.parse(readFileSync(join(cwd, "worker-args")));
@@ -307,11 +344,16 @@ test("paired runner journals model activity across a control-plane outage and re
   checkSettings(firstFlags);
   assert.ok(workerArgs().includes("--session-id"));
   assert.deepEqual(JSON.parse(readFileSync(join(cwd, "started"))), extra);
-  await command("project", "edit", project.id, "Renamed", cwd, extra[1]);
+  await submit("project-edit", {
+    id: project.id,
+    name: "Renamed",
+    cwd,
+    additionalDirs: [extra[1]],
+  });
   await until(
     async () =>
-      (await command("sessions")).find((s) => s.id === first.session)
-        ?.steering === "callback",
+      (await read("sessions")).find((s) => s.id === first.session)?.steering ===
+      "callback",
   );
   await stop(server);
   writeFileSync(join(cwd, "release"), "yes");
@@ -328,10 +370,10 @@ test("paired runner journals model activity across a control-plane outage and re
   } finally {
     db.close();
   }
-  const next = service(cli, ["serve", "--port", port], env);
+  const next = service(controlService, ["--port", port], env);
   await until(() => next.log.includes("Runner listener"));
   const history = await until(async () => {
-    const rows = await command("history", first.session);
+    const rows = await read("history", { session: first.session });
     return rows.some((r) => r.value?.type === "result") && rows;
   });
   assert.equal(history.filter((r) => r.value?.type === "assistant").length, 1);
@@ -339,36 +381,32 @@ test("paired runner journals model activity across a control-plane outage and re
   assert.equal(assistant.value.content[0].text, "回答🐟".repeat(30000));
   assert.equal(new Set(history.map((r) => r.seq)).size, history.length);
   assert.equal(
-    (await command("commands", first.session))[0].status,
+    (await read("commands", { session: first.session }))[0].status,
     "delivered",
   );
-  assert.deepEqual(await command(...launchArgs), first);
+  assert.deepEqual(await submit("launch", launchArgs), first);
   assert.deepEqual(
-    (await command("sessions", project.id)).map((s) => s.id),
+    (await read("sessions", { project: project.id })).map((s) => s.id),
     [first.session],
   );
-  assert.equal((await command("project", "list"))[0].id, project.id);
-  const [connected] = await command("runners");
+  assert.equal((await read("project-list"))[0].id, project.id);
+  const [connected] = await read("runners");
   assert.equal(connected.connectionState, "ready");
   assert.equal(
     connected.harnesses.find((h) => h.name === "claude").steering,
     "callback",
   );
 
-  const check = await command(
-    "schedule",
-    "create",
-    "send",
-    first.session,
-    "Check the previous result",
-    "--in",
-    "1s",
-    "--zone",
-    "UTC",
-  );
+  const check = await submit("schedule-create", {
+    in: "1s",
+    zone: "UTC",
+    target: "send",
+    session: first.session,
+    text: "Check the previous result",
+  });
   assert.equal(check.upcoming.length, 1);
   const [occurrence] = await until(async () => {
-    const rows = await command("schedule", "history", check.id);
+    const rows = await read("schedule-history", { id: check.id });
     return rows[0]?.status === "finished" && rows;
   });
   assert.equal(occurrence.session, first.session);
@@ -376,7 +414,7 @@ test("paired runner journals model activity across a control-plane outage and re
   checkAgent();
   assert.ok(workerArgs().includes("--resume"));
   assert.deepEqual(JSON.parse(readFileSync(join(cwd, "started"))), extra);
-  const followup = (await command("commands", first.session)).find(
+  const followup = (await read("commands", { session: first.session })).find(
     (c) => c.id === occurrence.command,
   );
   assert.equal(followup.status, "delivered");
@@ -388,33 +426,28 @@ test("paired runner journals model activity across a control-plane outage and re
   // A scheduled launch becomes due while its paired runner is offline.
   await stop(client);
   await until(
-    async () => (await command("runners"))[0].connectionState === "offline",
+    async () => (await read("runners"))[0].connectionState === "offline",
   );
-  const offline = await command(
-    "schedule",
-    "create",
-    "launch",
-    project.id,
-    "claude",
-    "Write a fresh report",
-    "--model",
-    "opus",
-    "--effort",
-    "low",
-    "--permission-mode",
-    "plan",
-    "--permission-prompts",
-    "none",
-    "--in",
-    "1s",
-  );
+  const offline = await submit("schedule-create", {
+    in: "1s",
+    target: "launch",
+    project: project.id,
+    harness: "claude",
+    text: "Write a fresh report",
+    settings: {
+      model: "opus",
+      effort: "low",
+      permissionMode: "plan",
+      permissionPrompts: "none",
+    },
+  });
   const queued = await until(async () => {
-    const [row] = await command("schedule", "history", offline.id);
+    const [row] = await read("schedule-history", { id: offline.id });
     return row?.status === "queued" && row;
   });
   const reconnected = service(runnerCli, ["--dir", runner], runnerEnv);
   const finished = await until(async () => {
-    const [row] = await command("schedule", "history", offline.id);
+    const [row] = await read("schedule-history", { id: offline.id });
     return row?.status === "finished" && row;
   });
   assert.equal(finished.command, queued.command);
@@ -428,75 +461,62 @@ test("paired runner journals model activity across a control-plane outage and re
   assert.deepEqual(JSON.parse(readFileSync(join(cwd, "started"))), [extra[1]]);
   assert.equal(finished.commandStatus, "delivered");
   assert.notEqual(finished.session, first.session);
-  assert.equal((await command("commands", finished.session)).length, 1);
+  assert.equal(
+    (await read("commands", { session: finished.session })).length,
+    1,
+  );
   await t.test(
     "an operator assigns work, inspects the answer, and withdraws its scheduled follow-up",
     async () => {
       const instructions =
         "  Inspect the ticket.\nReport back with the cause.\n";
-      const assignee = await command(
-        "agent",
-        "add",
-        "Investigator",
-        "--prompt",
-        "Investigate tickets.",
-      );
-      const create = [
-        "assignment",
-        "create",
-        project.id,
-        "claude",
-        "--agent",
-        assignee.id,
-        instructions,
-        "--effort",
-        "low",
-        "--command-id",
-        randomUUID(),
-      ];
+      const assignee = await submit("agent-add", {
+        prompt: "Investigate tickets.",
+        name: "Investigator",
+      });
+      const create = {
+        project: project.id,
+        harness: "claude",
+        agentId: assignee.id,
+        text: instructions,
+        settings: { effort: "low" },
+        commandId: randomUUID(),
+      };
       const [assignment, retry] = await Promise.all([
-        command(...create),
-        command(...create),
+        submit("assignment-create", create),
+        submit("assignment-create", create),
       ]);
       assert.deepEqual(assignment, retry);
       await assert.rejects(
-        command(
-          ...create.map((arg) =>
-            arg === instructions ? "Different task" : arg,
-          ),
-        ),
+        submit("assignment-create", { ...create, text: "Different task" }),
         /different input/,
       );
-      const list = await command(
-        "assignment",
-        "list",
-        "--project",
-        project.id,
-        "--agent",
-        assignee.id,
-      );
+      const list = await read("assignment-list", {
+        project: project.id,
+        agentId: assignee.id,
+      });
       assert.deepEqual(
         list.map((row) => row.id),
         [assignment.id],
       );
       assert.deepEqual(
-        await command("assignment", "list", "--agent", agent.id),
+        await read("assignment-list", { agentId: agent.id }),
         [],
       );
       assert.deepEqual(
-        await command("assignment", "list", "--project", randomUUID()),
+        await read("assignment-list", { project: randomUUID() }),
         [],
       );
-      const inspect = () => command("assignment", "inspect", assignment.id);
+      const inspect = () => read("assignment-inspect", { id: assignment.id });
       assert.equal((await inspect()).instructions, instructions);
-      const session = await command("session", "show", assignment.session);
+      const session = await read("session-show", { id: assignment.session });
       assert.equal(session.agent.id, assignee.id);
       assert.equal(session.settings.effort, "low");
       await until(
         async () =>
-          (await command("session", "show", assignment.session)).state ===
+          (await read("session-show", { id: assignment.session })).state ===
             "ready" &&
-          (await command("history", assignment.session)).some(
+          (await read("history", { session: assignment.session })).some(
             (r) => r.value?.type === "result",
           ),
       );
@@ -504,63 +524,48 @@ test("paired runner journals model activity across a control-plane outage and re
       assert.equal(report.status, "idle");
       assert.equal(report.progress.text, "Recovered answer");
       rmSync(join(cwd, "release"));
-      const linked = await command(
-        "launch",
-        project.id,
-        "claude",
-        "Review the findings",
-        "--assignment",
-        assignment.id,
-      );
-      const linkedSession = await command("session", "show", linked.session);
+      const linked = await submit("launch", {
+        assignmentId: assignment.id,
+        project: project.id,
+        harness: "claude",
+        text: "Review the findings",
+      });
+      const linkedSession = await read("session-show", { id: linked.session });
       assert.equal(linkedSession.agent.id, assignee.id);
       assert.deepEqual(
         (await inspect()).sessions.map((s) => s.id),
         [assignment.session, linked.session],
       );
       await until(async () =>
-        (await command("commands", linked.session)).some(
+        (await read("commands", { session: linked.session })).some(
           (c) => c.type === "launch" && c.status === "delivered",
         ),
       );
-      const schedule = await command(
-        "schedule",
-        "create",
-        "send",
-        assignment.session,
-        "Check again",
-        "--in",
-        "1h",
-      );
-      const recurring = await command(
-        "schedule",
-        "create",
-        "launch",
-        project.id,
-        "claude",
-        "Review new tickets",
-        "--assignment",
-        assignment.id,
-        "--time",
-        "09:00",
-        "--zone",
-        "UTC",
-      );
-      const withdraw = [
-        "assignment",
-        "delete",
-        assignment.id,
-        "--command-id",
-        randomUUID(),
-      ];
-      const deleted = await command(...withdraw);
-      assert.deepEqual(await command(...withdraw), deleted);
+      const schedule = await submit("schedule-create", {
+        in: "1h",
+        target: "send",
+        session: assignment.session,
+        text: "Check again",
+      });
+      const recurring = await submit("schedule-create", {
+        assignmentId: assignment.id,
+        time: "09:00",
+        zone: "UTC",
+        target: "launch",
+        project: project.id,
+        harness: "claude",
+        text: "Review new tickets",
+      });
+      const withdraw = { id: assignment.id, commandId: randomUUID() };
+      const deleted = await submit("assignment-delete", withdraw);
+      assert.deepEqual(await submit("assignment-delete", withdraw), deleted);
       await until(
         async () =>
-          (await command("session", "show", linked.session)).state === "ended",
+          (await read("session-show", { id: linked.session })).state ===
+          "ended",
       );
       assert.ok(
-        (await command("history", linked.session)).some(
+        (await read("history", { session: linked.session })).some(
           (r) =>
             r.value?.type === "result" &&
             r.value.text === "Interrupted by operator",
@@ -568,42 +573,35 @@ test("paired runner journals model activity across a control-plane outage and re
       );
       for (const future of [schedule, recurring])
         assert.equal(
-          (await command("schedule", "list")).find((s) => s.id === future.id)
-            .status,
+          (await read("schedule-list")).find((s) => s.id === future.id).status,
           "canceled",
         );
       assert.ok(
-        (await command("history", assignment.session)).some(
+        (await read("history", { session: assignment.session })).some(
           (r) => r.value?.type === "result",
         ),
       );
-      const next = await command(
-        "assignment",
-        "create",
-        project.id,
-        "claude",
-        "--agent",
-        assignee.id,
-        "Check the answer",
-      );
-      const complete = [
-        "assignment",
-        "complete",
-        next.id,
-        "--command-id",
-        randomUUID(),
-      ];
-      assert.deepEqual(await command(...complete), {
+      const next = await submit("assignment-create", {
+        agentId: assignee.id,
+        project: project.id,
+        harness: "claude",
+        text: "Check the answer",
+      });
+      const complete = { id: next.id, commandId: randomUUID() };
+      assert.deepEqual(await submit("assignment-complete", complete), {
         id: next.id,
         status: "completed",
       });
-      assert.equal((await command(...complete)).status, "completed");
       assert.equal(
-        (await command("assignment", "inspect", next.id)).status,
+        (await submit("assignment-complete", complete)).status,
+        "completed",
+      );
+      assert.equal(
+        (await read("assignment-inspect", { id: next.id })).status,
         "completed",
       );
       assert.deepEqual(
-        (await command("assignment", "list")).map((a) => a.id),
+        (await read("assignment-list")).map((a) => a.id),
         [next.id],
       );
     },
@@ -636,10 +634,10 @@ test("paired runner journals model activity across a control-plane outage and re
   t.after(() => older.terminate());
   const [offer] = await once(older, "message");
   const welcomed = once(older, "message");
-  const { id: legacyId } = await command("pair", JSON.parse(offer).code);
+  const { id: legacyId } = await read("pair", { code: JSON.parse(offer).code });
   await welcomed;
   const status = async () =>
-    (await command("runners")).find((r) => r.id === legacyId).connectionState;
+    (await read("runners")).find((r) => r.id === legacyId).connectionState;
   assert.equal(await status(), "catching_up");
   older.send(JSON.stringify({ op: "ready", harnesses: [] }));
   await until(async () => (await status()) === "ready");

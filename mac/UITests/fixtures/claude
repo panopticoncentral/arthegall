@@ -1,0 +1,68 @@
+#!/usr/bin/env node
+// Controlled worker for the Mac operator tests. Two tool requests per turn.
+import { createInterface } from "node:readline";
+import { randomUUID } from "node:crypto";
+if (process.argv.includes("--version")) console.log("mac-test");
+else if (process.argv.includes("--help"))
+  console.log(
+    "--input-format --permission-prompts --replay-user-messages --append-system-prompt-file",
+  );
+else {
+  let session;
+  const send = (message) => console.log(JSON.stringify(message));
+  const result = () =>
+    send({
+      type: "result",
+      subtype: "success",
+      uuid: randomUUID(),
+      result: "Operator test completed",
+    });
+  createInterface({ input: process.stdin }).on("line", (line) => {
+    const m = JSON.parse(line);
+    if (m.type === "control_request") {
+      send({
+        type: "control_response",
+        response: {
+          request_id: m.request_id,
+          subtype: "success",
+          response: {},
+        },
+      });
+      if (m.request.subtype === "interrupt") result();
+    } else if (m.type === "user") {
+      session = m.session_id;
+      send(m);
+      send({
+        type: "assistant",
+        uuid: randomUUID(),
+        message: { content: [{ type: "text", text: "Reviewing the project" }] },
+      });
+      if (!JSON.stringify(m).includes("Request approval")) return result();
+      for (const id of ["inspect", "change"])
+        send({
+          type: "control_request",
+          request_id: id,
+          request: {
+            subtype: "can_use_tool",
+            tool_name: "Example",
+            input: { id },
+          },
+        });
+    } else if (m.response?.request_id === "change") {
+      send({
+        type: "control_request",
+        request_id: "hook",
+        request: {
+          subtype: "hook_callback",
+          callback_id: "arthegall-PostToolUse",
+          input: { session_id: session, hook_event_name: "PostToolUse" },
+        },
+      });
+    } else if (m.response?.request_id === "hook") {
+      send({
+        type: "control_response",
+        response: { request_id: "hook", subtype: "success", response: {} },
+      });
+    }
+  });
+}

@@ -16,6 +16,9 @@ function initialize(db, legacy) {
     CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS assignments (id TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS assignment_sessions ON sessions(json_extract(value,'$.assignmentId'));
+    CREATE TABLE IF NOT EXISTS operator_devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, digest TEXT NOT NULL UNIQUE);
+    CREATE TABLE IF NOT EXISTS operator_host (singleton INTEGER PRIMARY KEY CHECK(singleton=1), id TEXT NOT NULL);
+    INSERT OR IGNORE INTO operator_host(singleton,id) VALUES(1,lower(hex(randomblob(16))));
     CREATE TABLE IF NOT EXISTS operator_requests (id TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS commands (id TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS session_commands ON commands(json_extract(value,'$.session'));

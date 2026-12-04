@@ -15,6 +15,7 @@ try {
     options: {
       dir: { type: "string" },
       url: { type: "string" },
+      "default-url": { type: "string" },
       ca: { type: "string" },
       name: { type: "string" },
       help: { type: "boolean" },

@@ -1,7 +1,15 @@
 import https from "node:https";
+import { isIP } from "node:net";
 import http from "node:http";
 import { WebSocketServer } from "ws";
-import { createPublicKey, verify, randomBytes, randomUUID } from "node:crypto";
+import {
+  createPublicKey,
+  verify,
+  randomBytes,
+  randomUUID,
+  createHash,
+  X509Certificate,
+} from "node:crypto";
 import {
   readFileSync,
   chmodSync,
@@ -37,7 +45,7 @@ export function serve(dir, opt) {
     key = opt.key ?? join(dir, "server.key");
   if (!opt.cert && !opt.key && !existsSync(cert)) {
     const name = opt.name ?? "localhost";
-    if (!/^[a-z0-9][a-z0-9.-]*$/i.test(name))
+    if (!isIP(name) && !/^[a-z0-9][a-z0-9.-]*$/i.test(name))
       throw Error("invalid TLS hostname");
     execFileSync(
       "openssl",
@@ -52,7 +60,10 @@ export function serve(dir, opt) {
         "-subj",
         "/CN=" + name,
         "-addext",
-        "subjectAltName=DNS:" + name + ",DNS:localhost,IP:127.0.0.1",
+        "subjectAltName=" +
+          (isIP(name) ? "IP:" : "DNS:") +
+          name +
+          ",DNS:localhost,IP:127.0.0.1",
         "-keyout",
         key,
         "-out",
@@ -61,8 +72,9 @@ export function serve(dir, opt) {
       { stdio: "ignore" },
     );
   }
+  const certificate = readFileSync(cert);
   const tls = https.createServer({
-    cert: readFileSync(cert),
+    cert: certificate,
     key: readFileSync(key),
   });
   const ws = new WebSocketServer({
@@ -284,14 +296,19 @@ export function serve(dir, opt) {
       }
     }
   }, 1000);
-  // The operator API is reachable only through the owning account's Unix socket.
+  const digest = (token) => createHash("sha256").update(token).digest("hex");
+  const deviceByToken = store.db.prepare(
+    "SELECT id FROM operator_devices WHERE digest=?",
+  );
   const socketPath = join(dir, "admin.sock");
   if (existsSync(socketPath)) {
     if (!lstatSync(socketPath).isSocket())
       throw Error("admin socket path is occupied by a file");
     rmSync(socketPath);
   }
-  const admin = http.createServer(async (req, res) => {
+  async function operator(req, res, deviceDigest) {
+    res.setHeader("Content-Type", "application/json");
+    res.setHeader("Cache-Control", "no-store");
     try {
       req.setEncoding("utf8");
       let body = "";
@@ -299,9 +316,39 @@ export function serve(dir, opt) {
         body += chunk;
         if (body.length > 1024 * 1024) throw Error("request too large");
       }
+      if (deviceDigest && !deviceByToken.get(deviceDigest)) {
+        res.writeHead(401).end();
+        return;
+      }
       const { op, ...a } = JSON.parse(body);
+      if (deviceDigest && typeof op === "string" && op.startsWith("operator-device-")) {
+        res.writeHead(403).end();
+        return;
+      }
       let result;
-      if (op === "pair") {
+      if (op === "operator-device-list") {
+        result = store.db
+          .prepare("SELECT id,name FROM operator_devices ORDER BY rowid")
+          .all();
+      } else if (op === "operator-device-add") {
+        if (typeof a.name !== "string" || !a.name.trim() || a.name.length > 128)
+          throw Error("Enter a device name of up to 128 characters.");
+        const id = randomUUID(),
+          token = randomBytes(32).toString("base64url");
+        const server = store.db
+          .prepare("SELECT id FROM operator_host")
+          .get().id;
+        const fingerprint = new X509Certificate(certificate).fingerprint256
+          .replaceAll(":", "")
+          .toLowerCase();
+        store.db
+          .prepare("INSERT INTO operator_devices(id,name,digest) VALUES(?,?,?)")
+          .run(id, a.name.trim(), digest(token));
+        result = { id, server, name: a.name.trim(), token, fingerprint };
+      } else if (op === "operator-device-revoke") {
+        store.db.prepare("DELETE FROM operator_devices WHERE id=?").run(a.id);
+        result = { id: a.id };
+      } else if (op === "pair") {
         const peer = codes.get(a.code);
         if (!peer || peer.expires < Date.now() || peer.socket.readyState !== 1)
           throw Error("unknown or expired code");
@@ -381,6 +428,27 @@ export function serve(dir, opt) {
       res.statusCode = 400;
       res.end(JSON.stringify({ error: e.message }));
     }
+  }
+  const admin = http.createServer((req, res) => operator(req, res));
+  tls.on("request", (req, res) => {
+    if (req.url !== "/operator" || req.method !== "POST") {
+      res.writeHead(404).end();
+      return;
+    }
+    const token = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(
+      req.headers.authorization ?? "",
+    )?.[1];
+    const deviceDigest = token && digest(token);
+    if (!deviceDigest || !deviceByToken.get(deviceDigest)) {
+      res
+        .writeHead(401, {
+          "Cache-Control": "no-store",
+          "WWW-Authenticate": "Bearer",
+        })
+        .end();
+      return;
+    }
+    return operator(req, res, deviceDigest);
   });
   admin.listen(socketPath, () => chmodSync(socketPath, 0o600));
   tls.listen(Number(opt.port ?? 7843), opt.listen ?? "127.0.0.1", () =>

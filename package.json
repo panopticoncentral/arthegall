@@ -7,7 +7,8 @@
     "node": ">=24.13.0"
   },
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "build:mac": "xcodebuild -project mac/Arthegall.xcodeproj -scheme Arthegall -configuration Release -destination generic/platform=macOS -derivedDataPath dist/build CONFIGURATION_BUILD_DIR=\"$PWD/dist\" build"
   },
   "workspaces": [
     "packages/*"

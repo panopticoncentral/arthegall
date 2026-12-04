@@ -7,7 +7,7 @@
     "node": ">=24.13.0"
   },
   "bin": {
-    "arthegall": "./cli.js"
+    "arthegall-control": "./service.js"
   },
   "dependencies": {
     "@arthegall/shared": "0.1.0",

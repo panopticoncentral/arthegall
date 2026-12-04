@@ -526,7 +526,8 @@ export async function run(dir, opt) {
   const r = new Runner(dir);
   let config = r.store.settings.get("identity");
   if (!config) {
-    if (!opt.url || new URL(opt.url).protocol !== "wss:")
+    const url = opt.url ?? opt["default-url"];
+    if (!url || new URL(url).protocol !== "wss:")
       throw Error("first run requires --url wss://host:port/runner");
     const keys = generateKeyPairSync("ed25519", {
       publicKeyEncoding: { type: "spki", format: "pem" },
@@ -535,7 +536,7 @@ export async function run(dir, opt) {
     config = {
       ...keys,
       name: opt.name ?? hostname(),
-      url: opt.url,
+      url,
       ca: opt.ca ? readFileSync(opt.ca, "utf8") : undefined,
     };
     r.store.settings.put("identity", config);
