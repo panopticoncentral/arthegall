@@ -6,14 +6,15 @@ Arthegall runs coding sessions on machines you own. A background control plane q
 
 Run Arthegall on the control-plane Mac under the account that owns the service, or connect from another Mac over the LAN or tailnet. Local connections use the private operator socket. Remote connections use authenticated HTTPS. Runners can stay on other machines.
 
-To build from this checkout, install Xcode and Node.js 24.13 or later, then run:
+Install Xcode and Node.js 24.13 or later (with npm). Open `mac/Arthegall.xcodeproj`, select the **Arthegall** scheme and **My Mac**, and press **⌘R**. If a service dependency is missing, the build runs `npm ci` in the repository root.
+
+To build **Arthegall.app** in `dist` from the command line, run
 
 ```sh
-npm ci
 npm run build:mac
 ```
 
-Open **Arthegall.app** in `dist`. To run from Xcode after `npm ci`, open `mac/Arthegall.xcodeproj`, select the **Arthegall** scheme and **My Mac**, and press **⌘R**. The app requires macOS 14 or later and includes both JavaScript services and their dependencies. Starting services from the app uses the locally installed Node executable. A new control plane also needs OpenSSL with `req -addext`, or a certificate and key supplied in Setup.
+The app requires macOS 14 or later and includes both JavaScript services and their dependencies. Starting services from the app uses the locally installed Node executable. A new control plane also needs OpenSSL with `req -addext`, or a certificate and key supplied in Setup.
 
 1. In **Setup**, choose the control-plane state directory. The default is `~/.arthegall/control`. For an existing running service, choose **Save settings and connect**. For a new or stopped installation, choose **Start control plane**. Set the listen address, port, and TLS hostname before the first start if remote runners will connect.
 2. For a local runner, install and sign in to your coding harness. Choose **Start local runner**, then **Pair local runner** when the code appears. For a remote runner, enter its code under **Runners → Pair runner**. Runner status shows when replay has finished and the runner is ready.
