@@ -1,5 +1,6 @@
 import { randomUUID, createHash } from "node:crypto";
 import { Scheduler } from "./scheduler.js";
+import { Assignments } from "./assignments.js";
 import {
   isPromptCommand,
   sessionSettingsIssue,
@@ -15,6 +16,7 @@ export class Control {
   constructor(store) {
     this.store = store;
     this.scheduler = new Scheduler(this);
+    this.assignments = new Assignments(this);
   }
   session(id) {
     return requireValue(this.store.sessions.get(id), "unknown session");
@@ -35,16 +37,19 @@ export class Control {
   }
   action(op, { commandId, ...args }) {
     return this.store.transaction(() => {
+      const launchesSession =
+        op === "launch" ||
+        (op === "schedule-create" && args.target === "launch");
+      if (args.assignmentId !== undefined)
+        requireValue(launchesSession, "assignment selection requires a launch");
       if (args.agentId !== undefined)
         requireValue(
-          op === "launch" ||
-            (op === "schedule-create" && args.target === "launch"),
+          launchesSession || op === "assignment-create",
           "agent selection requires a launch",
         );
       if (args.settings !== undefined) {
         requireValue(
-          op === "launch" ||
-            (op === "schedule-create" && args.target === "launch"),
+          launchesSession || op === "assignment-create",
           "session settings require a launch",
         );
         const issue = sessionSettingsIssue(args.harness, args.settings);
@@ -92,6 +97,15 @@ export class Control {
     );
     return s;
   }
+  acceptsInput(s) {
+    return (
+      !s.closing &&
+      s.state !== "ended" &&
+      s.state !== "failed" &&
+      (!s.assignmentId ||
+        this.assignments.require(s.assignmentId).state === "open")
+    );
+  }
   launchProject(a) {
     let project;
     if (a.project !== undefined) {
@@ -115,7 +129,65 @@ export class Control {
     requireValue(typeof a.text === "string" && a.text.trim(), "empty prompt");
     return project;
   }
+  launch(a, commandId) {
+    const project = this.launchProject(a);
+    const s = {
+      id: randomUUID(),
+      project: project.id,
+      runner: project.runner,
+      harness: a.harness,
+      cwd: project.cwd,
+      additionalDirs: project.additionalDirs,
+      ...(a.assignmentId && { assignmentId: a.assignmentId }),
+      ...(a.settings && { settings: a.settings }),
+      ...(a.agentId !== undefined && {
+        agent: this.store.agents.snapshot(a.agentId),
+      }),
+      state: "new",
+      closing: false,
+    };
+    this.store.sessions.put(s.id, s);
+    return this.add(
+      s,
+      "launch",
+      {
+        ...(s.agent && { agent: s.agent }),
+        text: a.text,
+        project: s.project,
+        cwd: s.cwd,
+        additionalDirs: s.additionalDirs,
+        harness: a.harness,
+        ...(s.settings && { settings: s.settings }),
+      },
+      commandId,
+    );
+  }
   apply(op, a, commandId) {
+    if (op === "assignment-create")
+      return this.assignments.create(a, commandId);
+    if (op === "assignment-delete")
+      return this.assignments.close(a.id, "withdrawn");
+    if (op === "assignment-complete")
+      return this.assignments.close(a.id, "completed");
+    if (a.assignmentId !== undefined) {
+      const assignment = this.assignments.requireOpen(a.assignmentId);
+      requireValue(
+        a.project === assignment.project,
+        "assignment belongs to a different project",
+      );
+      requireValue(
+        a.agentId === undefined || a.agentId === assignment.agent.id,
+        "assignment belongs to a different agent",
+      );
+      requireValue(typeof a.text === "string" && a.text.trim(), "empty prompt");
+      a = { ...a, agentId: assignment.agent.id };
+      if (op === "launch")
+        a.text =
+          "Assignment instructions:\n" +
+          assignment.instructions +
+          "\n\nFollow-up:\n" +
+          a.text;
+    }
     if (
       ["agent-add", "agent-edit", "agent-archive", "agent-restore"].includes(op)
     )
@@ -146,38 +218,7 @@ export class Control {
     if (op === "schedule-create") return this.scheduler.create(a);
     if (op === "schedule-edit") return this.scheduler.edit(a);
     if (op === "schedule-cancel") return this.scheduler.cancel(a.id);
-    if (op === "launch") {
-      const project = this.launchProject(a);
-      const s = {
-        id: randomUUID(),
-        project: project.id,
-        runner: project.runner,
-        harness: a.harness,
-        cwd: project.cwd,
-        additionalDirs: project.additionalDirs,
-        ...(a.settings && { settings: a.settings }),
-        ...(a.agentId !== undefined && {
-          agent: this.store.agents.snapshot(a.agentId),
-        }),
-        state: "new",
-        closing: false,
-      };
-      this.store.sessions.put(s.id, s);
-      return this.add(
-        s,
-        "launch",
-        {
-          ...(s.agent && { agent: s.agent }),
-          text: a.text,
-          project: s.project,
-          cwd: s.cwd,
-          additionalDirs: s.additionalDirs,
-          harness: a.harness,
-          ...(s.settings && { settings: s.settings }),
-        },
-        commandId,
-      );
-    }
+    if (op === "launch") return this.launch(a, commandId);
     if (op === "cancel") {
       const c = this.command(a.id),
         s = this.session(c.session);
@@ -203,6 +244,8 @@ export class Control {
     }
     const s =
       op === "end" ? this.session(a.session) : this.openSession(a.session);
+    if ((op === "send" || op === "steer") && s.assignmentId)
+      this.assignments.requireOpen(s.assignmentId);
     if (op === "end") {
       this.scheduler.closeSession(s.id);
       if (s.state === "ended") return s;
@@ -360,7 +403,7 @@ export class Control {
           const s = this.session(c.session);
           if (
             (isPromptCommand(c.type) || c.type === "steer") &&
-            (s.closing || s.state === "ended")
+            !this.acceptsInput(s)
           )
             this.cancelLocal(c, false);
           else {
@@ -406,8 +449,12 @@ export class Control {
         ) ??
         group.find((c) => isPromptCommand(c.type));
       if (!c || sent.has(c.id) || c.status === "uncertain") continue;
+      if (
+        (isPromptCommand(c.type) || c.type === "steer") &&
+        !this.acceptsInput(s)
+      )
+        continue;
       if (isPromptCommand(c.type)) {
-        if (s.closing || s.state === "ended" || s.state === "failed") continue;
         if (
           c.status === "queued" &&
           !(c.type === "launch"

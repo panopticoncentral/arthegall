@@ -429,6 +429,185 @@ test("paired runner journals model activity across a control-plane outage and re
   assert.equal(finished.commandStatus, "delivered");
   assert.notEqual(finished.session, first.session);
   assert.equal((await command("commands", finished.session)).length, 1);
+  await t.test(
+    "an operator assigns work, inspects the answer, and withdraws its scheduled follow-up",
+    async () => {
+      const instructions =
+        "  Inspect the ticket.\nReport back with the cause.\n";
+      const assignee = await command(
+        "agent",
+        "add",
+        "Investigator",
+        "--prompt",
+        "Investigate tickets.",
+      );
+      const create = [
+        "assignment",
+        "create",
+        project.id,
+        "claude",
+        "--agent",
+        assignee.id,
+        instructions,
+        "--effort",
+        "low",
+        "--command-id",
+        randomUUID(),
+      ];
+      const [assignment, retry] = await Promise.all([
+        command(...create),
+        command(...create),
+      ]);
+      assert.deepEqual(assignment, retry);
+      await assert.rejects(
+        command(
+          ...create.map((arg) =>
+            arg === instructions ? "Different task" : arg,
+          ),
+        ),
+        /different input/,
+      );
+      const list = await command(
+        "assignment",
+        "list",
+        "--project",
+        project.id,
+        "--agent",
+        assignee.id,
+      );
+      assert.deepEqual(
+        list.map((row) => row.id),
+        [assignment.id],
+      );
+      assert.deepEqual(
+        await command("assignment", "list", "--agent", agent.id),
+        [],
+      );
+      assert.deepEqual(
+        await command("assignment", "list", "--project", randomUUID()),
+        [],
+      );
+      const inspect = () => command("assignment", "inspect", assignment.id);
+      assert.equal((await inspect()).instructions, instructions);
+      const session = await command("session", "show", assignment.session);
+      assert.equal(session.agent.id, assignee.id);
+      assert.equal(session.settings.effort, "low");
+      await until(
+        async () =>
+          (await command("session", "show", assignment.session)).state ===
+            "ready" &&
+          (await command("history", assignment.session)).some(
+            (r) => r.value?.type === "result",
+          ),
+      );
+      const report = await inspect();
+      assert.equal(report.status, "idle");
+      assert.equal(report.progress.text, "Recovered answer");
+      rmSync(join(cwd, "release"));
+      const linked = await command(
+        "launch",
+        project.id,
+        "claude",
+        "Review the findings",
+        "--assignment",
+        assignment.id,
+      );
+      const linkedSession = await command("session", "show", linked.session);
+      assert.equal(linkedSession.agent.id, assignee.id);
+      assert.deepEqual(
+        (await inspect()).sessions.map((s) => s.id),
+        [assignment.session, linked.session],
+      );
+      await until(async () =>
+        (await command("commands", linked.session)).some(
+          (c) => c.type === "launch" && c.status === "delivered",
+        ),
+      );
+      const schedule = await command(
+        "schedule",
+        "create",
+        "send",
+        assignment.session,
+        "Check again",
+        "--in",
+        "1h",
+      );
+      const recurring = await command(
+        "schedule",
+        "create",
+        "launch",
+        project.id,
+        "claude",
+        "Review new tickets",
+        "--assignment",
+        assignment.id,
+        "--time",
+        "09:00",
+        "--zone",
+        "UTC",
+      );
+      const withdraw = [
+        "assignment",
+        "delete",
+        assignment.id,
+        "--command-id",
+        randomUUID(),
+      ];
+      const deleted = await command(...withdraw);
+      assert.deepEqual(await command(...withdraw), deleted);
+      await until(
+        async () =>
+          (await command("session", "show", linked.session)).state === "ended",
+      );
+      assert.ok(
+        (await command("history", linked.session)).some(
+          (r) =>
+            r.value?.type === "result" &&
+            r.value.text === "Interrupted by operator",
+        ),
+      );
+      for (const future of [schedule, recurring])
+        assert.equal(
+          (await command("schedule", "list")).find((s) => s.id === future.id)
+            .status,
+          "canceled",
+        );
+      assert.ok(
+        (await command("history", assignment.session)).some(
+          (r) => r.value?.type === "result",
+        ),
+      );
+      const next = await command(
+        "assignment",
+        "create",
+        project.id,
+        "claude",
+        "--agent",
+        assignee.id,
+        "Check the answer",
+      );
+      const complete = [
+        "assignment",
+        "complete",
+        next.id,
+        "--command-id",
+        randomUUID(),
+      ];
+      assert.deepEqual(await command(...complete), {
+        id: next.id,
+        status: "completed",
+      });
+      assert.equal((await command(...complete)).status, "completed");
+      assert.equal(
+        (await command("assignment", "inspect", next.id)).status,
+        "completed",
+      );
+      assert.deepEqual(
+        (await command("assignment", "list")).map((a) => a.id),
+        [next.id],
+      );
+    },
+  );
   await stop(reconnected);
 
   // A peer using the original identify envelope has no version or features.

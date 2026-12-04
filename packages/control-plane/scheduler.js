@@ -29,13 +29,16 @@ export class Scheduler {
       if (a.agentId !== undefined) this.store.agents.snapshot(a.agentId);
       target = {
         op: "launch",
+        ...(a.assignmentId !== undefined && { assignmentId: a.assignmentId }),
         ...(a.agentId !== undefined && { agentId: a.agentId }),
         project: project.id,
         harness: a.harness,
         ...(a.settings && { settings: a.settings }),
       };
     } else if (a.target === "send") {
-      this.control.openSession(a.session);
+      const session = this.control.openSession(a.session);
+      if (session.assignmentId)
+        this.control.assignments.requireOpen(session.assignmentId);
       target = { op: "send", session: a.session };
     } else throw Error("schedule target must be launch or send");
     if (typeof a.text !== "string" || !a.text.trim())
@@ -120,14 +123,20 @@ export class Scheduler {
     });
   }
   closeSession(id) {
+    this.cancelTargetSchedules("$.target.session", id);
+  }
+  closeAssignment(id) {
+    this.cancelTargetSchedules("$.target.assignmentId", id);
+  }
+  cancelTargetSchedules(path, id) {
     for (const row of this.db
       .prepare(
         `SELECT id FROM schedules WHERE
-      json_extract(value,'$.target.session')=? AND (json_extract(value,'$.status')='active'
+      json_extract(value,?)=? AND (json_extract(value,'$.status')='active'
         OR EXISTS (SELECT 1 FROM occurrences WHERE schedule=schedules.id
           AND status IN ('pending','queued','dispatching','processing','uncertain')))`,
       )
-      .all(id))
+      .all(path, id))
       this.cancel(row.id);
   }
   setStatus(command, status, detail = null) {

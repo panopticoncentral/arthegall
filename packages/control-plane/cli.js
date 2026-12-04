@@ -23,6 +23,10 @@ arthegall runners | sessions [PROJECT] [--agent AGENT_ID] | session show SESSION
 arthegall agent add NAME (--prompt TEXT | --prompt-file PATH)
 arthegall agent edit AGENT_ID [--name NAME] [--prompt TEXT | --prompt-file PATH]
 arthegall agent list | agent show AGENT_ID | agent archive AGENT_ID | agent restore AGENT_ID
+arthegall assignment create PROJECT HARNESS --agent AGENT_ID "INSTRUCTIONS" [SESSION OPTIONS]
+arthegall assignment list [--project PROJECT] [--agent AGENT_ID]
+arthegall assignment inspect ASSIGNMENT_ID
+arthegall assignment complete ASSIGNMENT_ID | assignment delete ASSIGNMENT_ID
 arthegall project add RUNNER NAME PRIMARY_PATH [ADDITIONAL_PATH ...]
 arthegall project edit PROJECT NAME PRIMARY_PATH [ADDITIONAL_PATH ...]
 arthegall project list | project archive PROJECT
@@ -41,11 +45,12 @@ TIMING: --in 5m | --at ISO_TIMESTAMP_WITH_OFFSET | --time HH:MM [--days weekdays
         [--zone America/Los_Angeles] [--missed latest|backfill (recurring only)]
 
 Session options for both harnesses: --agent AGENT_ID --model MODEL --effort LEVEL
+Use --assignment ASSIGNMENT_ID with launch or schedule create launch to continue an assignment.
 Codex: --approval-policy untrusted|on-request|never --approval-reviewer user|auto_review
 Claude: --permission-mode manual|acceptEdits|plan|auto|dontAsk|bypassPermissions
         --permission-prompts host|none
 
-Agent, project, session and schedule actions accept --command-id UUID for retrying the same request.
+Agent, assignment, project, session and schedule actions accept --command-id UUID for retrying the same request.
 Operator commands use --dir DIR or ARTHEGALL_CONTROL_DIR to locate the local control plane.`;
 function request(dir, data) {
   return new Promise((resolve, reject) => {
@@ -91,6 +96,8 @@ try {
         "zone",
         "missed",
         "agent",
+        "assignment",
+        "project",
         "prompt",
         "prompt-file",
         ...Object.keys(sessionFlags),
@@ -111,7 +118,8 @@ try {
     calendar[key] = o[key];
   }
   let target;
-  if (["agent", "project", "session"].includes(op)) op += "-" + p.shift();
+  if (["agent", "assignment", "project", "session"].includes(op))
+    op += "-" + p.shift();
   if (op === "schedule") {
     op = "schedule-" + p.shift();
     if (op === "schedule-create") {
@@ -131,19 +139,27 @@ try {
       .map(([flag, key]) => [key, o[flag]]),
   );
   const configured = Object.keys(settings).length > 0;
-  if (
-    configured &&
-    op !== "launch" &&
-    !(op === "schedule-create" && target === "launch")
-  )
-    throw Error("session options require launch or schedule create launch");
+  const launch =
+    op === "launch" || (op === "schedule-create" && target === "launch");
+  const launchesSession = launch || op === "assignment-create";
+  if (configured && !launchesSession)
+    throw Error(
+      "session options require launch, assignment create, or schedule create launch",
+    );
   if (
     o.agent !== undefined &&
-    op !== "launch" &&
-    op !== "sessions" &&
-    !(op === "schedule-create" && target === "launch")
+    !launchesSession &&
+    !["sessions", "assignment-list"].includes(op)
   )
-    throw Error("--agent requires sessions, launch, or schedule create launch");
+    throw Error(
+      "--agent requires a session launch, sessions, or assignment list",
+    );
+  if (o.project !== undefined && op !== "assignment-list")
+    throw Error("--project requires assignment list");
+  if (o.assignment !== undefined && (!launch || p.length !== 3))
+    throw Error(
+      "--assignment requires a project-based launch or schedule create launch",
+    );
   if (o.prompt !== undefined || o["prompt-file"] !== undefined) {
     if (!["agent-add", "agent-edit"].includes(op))
       throw Error("agent prompt requires agent add or edit");
@@ -155,7 +171,7 @@ try {
     if (!!o.cert !== !!o.key) throw Error("supply --cert and --key together");
     if (o["command-id"])
       throw Error(
-        "--command-id requires an agent, project, session or schedule action",
+        "--command-id requires an agent, assignment, project, session or schedule action",
       );
     serve(dir, o);
   } else {
@@ -174,6 +190,11 @@ try {
       "agent-list": [],
       "agent-archive": ["id"],
       "agent-restore": ["id"],
+      "assignment-create": ["project", "harness", "text"],
+      "assignment-list": [],
+      "assignment-inspect": ["id"],
+      "assignment-complete": ["id"],
+      "assignment-delete": ["id"],
       "session-show": ["id"],
       "project-list": [],
       "project-add": ["runner", "name", "cwd"],
@@ -201,11 +222,15 @@ try {
     const keys = forms[op];
     if (!Array.isArray(keys) || keys.length !== p.length) throw Error(help);
     const args = Object.fromEntries(keys.map((k, i) => [k, p[i]]));
+    if (op === "assignment-create" && !o.agent)
+      throw Error("assignment create requires --agent AGENT_ID");
     if (op === "agent-edit" && o.name !== undefined) args.name = o.name;
     if (o.prompt !== undefined) args.prompt = o.prompt;
     if (o["prompt-file"] !== undefined)
       args.prompt = readFileSync(o["prompt-file"], "utf8");
     if (o.agent !== undefined) args.agentId = o.agent;
+    if (o.assignment !== undefined) args.assignmentId = o.assignment;
+    if (o.project !== undefined) args.project = o.project;
     if (paths) args.additionalDirs = paths;
     if (configured) args.settings = settings;
     if (target) args.target = target;
@@ -213,6 +238,8 @@ try {
     const action = ![
       "agent-list",
       "agent-show",
+      "assignment-list",
+      "assignment-inspect",
       "session-show",
       "project-list",
       "schedule-list",
@@ -225,7 +252,7 @@ try {
     ].includes(op);
     if (!action && o["command-id"] !== undefined)
       throw Error(
-        "--command-id requires an agent, project, session or schedule action",
+        "--command-id requires an agent, assignment, project, session or schedule action",
       );
     if (action) args.commandId = o["command-id"] ?? randomUUID();
     if (o.after) args.after = Number(o.after);
@@ -245,8 +272,13 @@ try {
         // Older servers must reject launches that require newer capabilities.
         let operation = op;
         if (action) {
-          operation = configured ? "submit-configured-launch" : "submit";
-          if (o.agent !== undefined) operation = "submit-agent-launch";
+          operation = "submit";
+          if (launch) {
+            if (configured) operation = "submit-configured-launch";
+            if (o.agent !== undefined) operation = "submit-agent-launch";
+            if (o.assignment !== undefined)
+              operation = "submit-assignment-launch";
+          }
           args.action = op;
         } else if (op === "sessions" && o.agent !== undefined) {
           operation = "agent-sessions";

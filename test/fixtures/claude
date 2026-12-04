@@ -10,6 +10,7 @@ else if (process.argv.includes("--help"))
 else {
   const interruptReplay = process.env.FIXTURE_CLAUDE_INTERRUPT && JSON.parse(readFileSync(process.env.FIXTURE_CLAUDE_INTERRUPT,"utf8"));
   const print = (msg) => console.log(JSON.stringify(msg));
+  let interrupted = false;
   createInterface({ input: process.stdin }).on("line", async (line) => {
     const msg = JSON.parse(line);
     if (
@@ -27,6 +28,12 @@ else {
       return;
     }
     if (interruptReplay && msg.request?.subtype === "interrupt" && interruptReplay.onInterrupt === "exit-before-response") process.exit(0);
+    if (msg.type === "control_request" && msg.request.subtype === "interrupt") {
+      interrupted = true;
+      print({ type: "control_response", response: { request_id: msg.request_id, subtype: "success", response: {} } });
+      print({ type: "result", subtype: "success", result: "Interrupted by operator" });
+      return;
+    }
     print(msg);
     if (interruptReplay) {
       for (const frame of interruptReplay.beforeInterrupt) print(frame);
@@ -35,7 +42,8 @@ else {
     const dirs = process.argv.indexOf("--add-dir");
     writeFileSync("worker-args", JSON.stringify(process.argv.slice(2)));
     writeFileSync("started", JSON.stringify(dirs < 0 ? [] : process.argv.slice(dirs + 1)));
-    for (let i = 0; i < 200 && !existsSync("release"); i++) await delay(50);
+    for (let i = 0; i < 200 && !interrupted && !existsSync("release"); i++) await delay(50);
+    if (interrupted) return;
     print({
       type: "assistant",
       uuid: randomUUID(),

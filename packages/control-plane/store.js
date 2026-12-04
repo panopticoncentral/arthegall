@@ -14,8 +14,11 @@ function initialize(db, legacy) {
     CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE UNIQUE INDEX IF NOT EXISTS project_workspace ON projects(json_extract(value,'$.runner'),json_extract(value,'$.cwd'));
     CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS assignments (id TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS assignment_sessions ON sessions(json_extract(value,'$.assignmentId'));
     CREATE TABLE IF NOT EXISTS operator_requests (id TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS commands (id TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS session_commands ON commands(json_extract(value,'$.session'));
     CREATE INDEX IF NOT EXISTS uncertain_commands ON commands(id) WHERE json_extract(value,'$.status')='uncertain';
     CREATE TABLE IF NOT EXISTS schedules (id TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS schedules_due ON schedules(json_extract(value,'$.nextDue'));
@@ -55,6 +58,7 @@ export class ControlStore extends SQLiteState {
   constructor(dir) {
     super(dir, "control plane", initialize);
     this.agents = new Agents(this.db);
+    this.assignments = new JsonTable(this.db, "assignments");
     this.projects = new Projects(this.db);
     this.schedules = new JsonTable(this.db, "schedules");
     this.requests = new JsonTable(this.db, "operator_requests");

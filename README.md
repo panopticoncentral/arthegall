@@ -119,9 +119,35 @@ A scheduled launch accepts the same `--agent` option. Each occurrence uses the a
 
 The runner inventory reports `agentInstructions` for each available harness. Input for an agent session waits for a compatible runner and harness. Inspect `arthegall commands SESSION_ID` for the reason.
 
+### Assignments
+
+Use an assignment to give a named agent responsibility for an outcome in a project. Creation saves your instructions verbatim and queues the first session. The response includes `id` for the assignment, `session` for its first conversation and `command` for the queued launch. Use the assignment ID to track the work and the session ID to follow the conversation or answer an approval.
+
+```sh
+arthegall assignment create PROJECT_ID codex --agent AGENT_ID \
+  "Investigate ticket 42 and report which change introduced the regression."
+arthegall assignment list
+arthegall assignment list --project PROJECT_ID --agent AGENT_ID
+arthegall assignment inspect ASSIGNMENT_ID
+```
+
+`list` summarizes current assignments and accepts either filter independently. Use `inspect` for the full instructions, current status, latest reported activity and linked sessions. A session can finish its turn while the assignment stays open.
+
+Use `send` to continue the existing conversation. To continue in a fresh session, supply `--assignment` on a launch in the assignment's project. The new session uses the assignment's agent and receives the original instructions alongside your follow-up. When you also supply `--agent`, it must match the assignment's agent.
+
+```sh
+arthegall launch PROJECT_ID codex "Review the newly attached logs." --assignment ASSIGNMENT_ID
+arthegall schedule create launch PROJECT_ID codex "Check the CI result." \
+  --assignment ASSIGNMENT_ID --in 10m
+```
+
+Use `arthegall assignment complete ASSIGNMENT_ID` when the agent has fulfilled the assignment. Completed assignments appear in `list` and `inspect` with their final status. To withdraw an assignment, use `arthegall assignment delete ASSIGNMENT_ID`. Withdrawn assignments disappear from the list and can still be inspected by ID.
+
+Both commands cancel future launches and follow-ups for the assignment and request that its linked sessions end. Files and merge requests the agent already created stay available.
+
 ### Session settings
 
-Use the same options with `launch` and `schedule create launch`. Each session keeps its choices across follow-ups and runner restarts. A scheduled launch applies its saved choices to every new session. See the requested values under `settings` in `arthegall sessions`.
+Use the same options with `launch`, `assignment create` and `schedule create launch`. Each session keeps its choices across follow-ups and runner restarts. A scheduled launch applies its saved choices to every new session. See the requested values under `settings` in `arthegall sessions`.
 
 ```sh
 arthegall launch PROJECT_ID codex "Review the changes" --model MODEL_ID --effort high --approval-policy on-request --approval-reviewer user
@@ -153,7 +179,7 @@ Model availability and managed permissions depend on the runner's harness. Confi
 
 The `steering` field shows `native` for a live Codex turn, `callback` for a controlled Claude turn, and `unavailable` when steering cannot currently be delivered. Older runners may omit this field. Use the `turn` from `sessions` when issuing a steer. Codex accepts it through its App Server. Claude picks it up after a tool returns or when it is about to finish the turn. If the target ends before delivery, the command reports failure. Use `send` when you want a new turn.
 
-Project and session actions accept an optional `--command-id` (UUID v4). Generate it before submission if a script must survive a lost reply. Retry the same action and arguments with the same ID to recover the original response, including the original session ID for a launch. Use a fresh ID for a second intentional submission. The CLI generates an ID by default and prints it on request failure. Read current delivery status with `arthegall commands SESSION_ID`.
+Assignment, project and session actions accept an optional `--command-id` (UUID v4). Generate it before submission if a script must survive a lost reply. Retry the same action and arguments with the same ID to recover the original response, including the assignment and session IDs for an assignment creation. Use a fresh ID for a second intentional submission. The CLI generates an ID by default and prints it on request failure. Read current delivery status with `arthegall commands SESSION_ID`.
 
 ## Schedule sessions and follow-ups
 

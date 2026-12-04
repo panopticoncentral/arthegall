@@ -336,6 +336,9 @@ export function serve(dir, opt) {
       else if (op === "agent-list")
         result = store.agents.list().map(({ prompt, ...summary }) => summary);
       else if (op === "agent-show") result = store.agents.require(a.id);
+      else if (op === "assignment-list") result = control.assignments.list(a);
+      else if (op === "assignment-inspect")
+        result = control.assignments.inspect(a.id);
       else if (op === "session-show") result = control.session(a.id);
       else if (op === "sessions" || op === "agent-sessions")
         result = store.sessions
@@ -363,6 +366,7 @@ export function serve(dir, opt) {
         result = store.history(a.session, a.after ?? 0);
       } else if (
         op === "submit" ||
+        op === "submit-assignment-launch" ||
         op === "submit-configured-launch" ||
         op === "submit-agent-launch"
       ) {
