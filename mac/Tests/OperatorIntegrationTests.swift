@@ -14,6 +14,17 @@ import XCTest
     do { try await exerciseServices() } catch { XCTFail(error.localizedDescription) }
   }
 
+  func testOperatorHTTPReplyFraming() throws {
+    let body = Data(repeating: 97, count: 150_000)
+    let header = "HTTP/1.1 200 OK\r\nContent-Length: 150000\r\n\r\n"
+    let (status, received) = try RemoteConnection.parseReply(Data(header.utf8) + body)
+    XCTAssertEqual(status, 200)
+    XCTAssertEqual(received, body)
+    XCTAssertThrowsError(try RemoteConnection.parseReply(Data(header.utf8) + body.dropLast()))
+    let unauthorized = Data("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n".utf8)
+    XCTAssertEqual(try RemoteConnection.parseReply(unauthorized).0, 401)
+  }
+
   func testRemoteOperatorWorkflow() async throws {
     do { try await exerciseServices(remote: true) } catch { XCTFail(error.localizedDescription) }
   }

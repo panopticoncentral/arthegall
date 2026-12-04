@@ -1,6 +1,8 @@
 import CryptoKit
 import Foundation
+import Network
 import Security
+import os
 
 typealias Record = [String: Any]
 
@@ -48,69 +50,139 @@ struct RemoteConnection: Codable, Equatable {
 
   func post(_ body: Data) async throws -> Data {
     try validate()
-    var request = URLRequest(url: try Self.endpoint(address))
-    request.httpMethod = "POST"
-    request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    request.httpBody = body
-    let configuration = URLSessionConfiguration.ephemeral
-    configuration.urlCredentialStorage = nil
-    configuration.urlCache = nil
-    configuration.httpShouldSetCookies = false
-    configuration.timeoutIntervalForRequest = 30
+    let url = try Self.endpoint(address)
+    guard let host = url.host(percentEncoded: true),
+      let port = NWEndpoint.Port(rawValue: UInt16(url.port ?? 443))
+    else { throw URLError(.badURL) }
+    let peer = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+    let authority = url.port.map { host + ":" + String($0) } ?? host
     let pin = ServerPin(fingerprint)
-    let session = URLSession(configuration: configuration, delegate: pin, delegateQueue: nil)
-    defer { session.finishTasksAndInvalidate() }
-    let data: Data
-    let response: URLResponse
-    do { (data, response) = try await session.data(for: request) } catch {
-      if let failure = pin.failure {
-        throw URLError(
-          .serverCertificateUntrusted,
-          userInfo: [
-            NSLocalizedDescriptionKey: failure
-          ])
+    let queue = DispatchQueue(label: "org.arthegall.operator-https")
+    let tls = NWProtocolTLS.Options()
+    sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv12)
+    sec_protocol_options_set_verify_block(
+      tls.securityProtocolOptions,
+      { _, trust, complete in
+        complete(pin.verify(sec_trust_copy_ref(trust).takeRetainedValue()))
+      }, queue)
+    let connection = NWConnection(
+      host: NWEndpoint.Host(peer), port: port, using: NWParameters(tls: tls))
+    // HTTP/1.0 requests a close-delimited response, including for large histories.
+    // Only this pinned TLS connection carries the credential. Redirects are never followed.
+    var request = Data(
+      ("POST /operator HTTP/1.0\r\nHost: " + authority
+        + "\r\nAuthorization: Bearer " + token
+        + "\r\nContent-Type: application/json\r\nContent-Length: " + String(body.count)
+        + "\r\nConnection: close\r\n\r\n").utf8)
+    request.append(body)
+    // A request can enter waiting (for example, after a refused connection).
+    // Surface the original network error and let the operator retry.
+    let waitingError = OSAllocatedUnfairLock<NWError?>(initialState: nil)
+    connection.stateUpdateHandler = { [weak connection] state in
+      if case .waiting(let error) = state {
+        waitingError.withLock { $0 = error }
+        connection?.cancel()
       }
+    }
+    let deadline = DispatchTime.now() + 30
+    let timeout = DispatchWorkItem { connection.cancel() }
+    queue.asyncAfter(deadline: deadline, execute: timeout)
+    defer {
+      timeout.cancel()
+      connection.cancel()
+    }
+    let wire: Data
+    do {
+      wire = try await withTaskCancellationHandler {
+        try Task.checkCancellation()
+        connection.start(queue: queue)
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+          connection.send(
+            content: request,
+            completion: .contentProcessed { error in
+              if let error { done.resume(throwing: error) } else { done.resume() }
+            })
+        }
+        var wire = Data()
+        while true {
+          let (chunk, ended): (Data?, Bool) = try await withCheckedThrowingContinuation { done in
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) {
+              data, _, ended, error in
+              if let error {
+                done.resume(throwing: error)
+              } else {
+                done.resume(returning: (data, ended))
+              }
+            }
+          }
+          if let chunk { wire.append(chunk) }
+          if ended { return wire }
+        }
+      } onCancel: {
+        connection.cancel()
+      }
+    } catch {
+      if let failure = pin.failure {
+        throw URLError(.serverCertificateUntrusted, userInfo: [NSLocalizedDescriptionKey: failure])
+      }
+      try Task.checkCancellation()
+      if let failure = waitingError.withLock({ $0 }) { throw failure }
+      if DispatchTime.now() >= deadline { throw URLError(.timedOut) }
       throw error
     }
-    let status = (response as? HTTPURLResponse)?.statusCode
+    let (status, data) = try Self.parseReply(wire)
     // Only the API's explicit action rejection settles a pending submission. A
     // credential or network failure may follow a previously successful attempt.
     guard status == 200 || status == 400 else {
       let message =
         status == 401
         ? "Operator access was denied. Import a valid connection file from this server."
-        : "Unexpected response from the operator endpoint (HTTP \(status ?? 0))."
+        : "Unexpected response from the operator endpoint (HTTP \(status))."
       throw URLError(.badServerResponse, userInfo: [NSLocalizedDescriptionKey: message])
     }
     return data
   }
+
+  static func parseReply(_ wire: Data) throws -> (Int, Data) {
+    guard let boundary = wire.range(of: Data("\r\n\r\n".utf8)),
+      boundary.upperBound <= 65536
+    else { throw URLError(.cannotParseResponse) }
+    let message = CFHTTPMessageCreateEmpty(nil, false).takeRetainedValue()
+    let parsed = wire.withUnsafeBytes { bytes in
+      CFHTTPMessageAppendBytes(
+        message, bytes.bindMemory(to: UInt8.self).baseAddress!, boundary.upperBound)
+    }
+    guard parsed, CFHTTPMessageIsHeaderComplete(message),
+      CFHTTPMessageCopyHeaderFieldValue(message, "Transfer-Encoding" as CFString)?
+        .takeRetainedValue() == nil
+    else { throw URLError(.cannotParseResponse) }
+    let body = wire.suffix(from: boundary.upperBound)
+    if let length = CFHTTPMessageCopyHeaderFieldValue(message, "Content-Length" as CFString)?
+      .takeRetainedValue(),
+      Int(length as String) != body.count
+    {
+      throw URLError(.cannotParseResponse)
+    }
+    return (CFHTTPMessageGetResponseStatusCode(message), Data(body))
+  }
 }
 
-private final class ServerPin: NSObject, URLSessionTaskDelegate {
+private final class ServerPin {
   let fingerprint: String
   private let lock = NSLock()
   private var rejection: String?
   var failure: String? { lock.withLock { rejection } }
 
   init(_ fingerprint: String) { self.fingerprint = fingerprint.lowercased() }
-  func urlSession(
-    _ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
-    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
-  ) {
-    guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust
-    else {
-      completionHandler(.performDefaultHandling, nil)
-      return
-    }
-    guard let trust = challenge.protectionSpace.serverTrust,
+
+  func verify(_ trust: SecTrust) -> Bool {
+    guard
       let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first,
       SHA256.hash(data: SecCertificateCopyData(leaf) as Data).map({ String(format: "%02x", $0) })
         .joined() == fingerprint
     else {
       lock.withLock { rejection = "Server certificate differs from the exported connection file." }
-      completionHandler(.cancelAuthenticationChallenge, nil)
-      return
+      return false
     }
     // The host explicitly vouched for this exact certificate, including older
     // self-signed installations without a TLS extended-key-usage extension.
@@ -123,18 +195,9 @@ private final class ServerPin: NSObject, URLSessionTaskDelegate {
       lock.withLock {
         rejection = (error as Error?)?.localizedDescription ?? "Invalid server certificate."
       }
-      completionHandler(.cancelAuthenticationChallenge, nil)
-      return
+      return false
     }
-    completionHandler(.useCredential, URLCredential(trust: trust))
-  }
-
-  func urlSession(
-    _ session: URLSession, task: URLSessionTask,
-    willPerformHTTPRedirection response: HTTPURLResponse,
-    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
-  ) {
-    completionHandler(nil)
+    return true
   }
 }
 
