@@ -14,7 +14,7 @@ struct ActionForm: View {
   let selected: Record
   @Environment(\.dismiss) var dismiss
   @State private var fields: [String: String]
-  @State private var choices: [String: [Record]] = [:]
+  @State private var approvals: [IdentifiedRow] = []
   @State private var message = ""
   @State private var busy = false
   @State private var importing = false
@@ -31,7 +31,7 @@ struct ActionForm: View {
     ]
     if let id = selected["id"] as? String {
       if action.fields.contains("id") { values["id"] = id }
-      if action.fields.contains("session") { values["session"] = id }
+      if action.fields.contains("session") && action != .scheduleSend { values["session"] = id }
     }
     if action == .editProject || action == .editAgent {
       for key in ["name", "prompt", "cwd"] { values[key] = selected[key] as? String }
@@ -42,8 +42,6 @@ struct ActionForm: View {
       for key in ["at", "time", "zone", "missed"] { values[key] = rule[key] as? String }
       values["days"] = (rule["days"] as? [String])?.joined(separator: ",")
     }
-    values["turn"] = selected["turn"] as? String
-    values["request"] = (selected["approvals"] as? [Record])?.first?["id"] as? String
     _fields = State(initialValue: values)
   }
 
@@ -98,17 +96,17 @@ struct ActionForm: View {
         Spacer()
         Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
         Button(action.rawValue) { submit() }.keyboardShortcut(.defaultAction)
-          .accessibilityIdentifier("submit")
+          .disabled(needsSelection).accessibilityIdentifier("submit")
       }
     }
     .padding(22).frame(width: 520, height: 560).disabled(busy).interactiveDismissDisabled(busy)
-    .task {
-      for (key, op) in [
-        ("runner", "runners"), ("project", "project-list"), ("agentId", "agent-list"),
-        ("assignmentId", "assignment-list"), ("session", "sessions"),
-      ] {
-        if !action.fields.contains(key) && !(key == "runner" && action.launches) { continue }
-        if let rows = try? await client.request(["op": op]) as? [Record] { choices[key] = rows }
+    .onChange(of: fields["project"]) { fields["assignmentId"] = nil }
+    .onChange(of: fields["agentId"]) { fields["assignmentId"] = nil }
+    .onChange(of: fields["harness"]) {
+      if fields["harness"] == "claude", let effort = fields["effort"],
+        !Self.claudeEfforts.contains(effort)
+      {
+        fields["effort"] = nil
       }
     }
     .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in
@@ -125,6 +123,41 @@ struct ActionForm: View {
     Binding(get: { fields[key] ?? "" }, set: { fields[key] = $0 })
   }
 
+  private static let claudeEfforts = ["", "low", "medium", "high", "xhigh", "max"]
+  private static let recordSources: [String: Area] = [
+    "project": .projects, "runner": .runners, "agentId": .agents,
+    "assignmentId": .assignments, "session": .sessions,
+  ]
+
+  private func includes(_ row: Record, for key: String) -> Bool {
+    switch key {
+    case "agentId":
+      return row["archived"] as? Bool != true
+    case "assignmentId":
+      return row["status"] as? String != "completed"
+        && row["project"] as? String == fields["project"]
+        && ((fields["agentId"] ?? "").isEmpty
+          || (row["agent"] as? Record)?["id"] as? String == fields["agentId"])
+    case "session":
+      return action == .end
+        || (row["closing"] as? Bool != true
+          && !["ended", "failed"].contains(row["state"] as? String ?? ""))
+    default:
+      return true
+    }
+  }
+
+  private var needsSelection: Bool {
+    var keys = action.fields.filter {
+      Self.recordSources[$0] != nil || ["turn", "request"].contains($0)
+    }
+    if fields["location"] == "Directory" && keys.contains("project") {
+      keys.removeAll { $0 == "project" }
+      keys.append("runner")
+    }
+    return keys.contains { !action.optionalReference($0) && (fields[$0] ?? "").isEmpty }
+  }
+
   @ViewBuilder func field(_ key: String) -> some View {
     let fixed = [
       "harness": ["codex", "claude"], "approvalPolicy": ["", "untrusted", "on-request", "never"],
@@ -134,7 +167,39 @@ struct ActionForm: View {
       ],
       "permissionPrompts": ["", "host", "none"], "missed": ["", "latest", "backfill"],
     ]
-    if let options = fixed[key] {
+    if let source = Self.recordSources[key] {
+      RecordPicker(
+        title: fieldTitle(key), source: source, client: client, selection: binding(key),
+        placeholder: action.optionalReference(key) ? "None" : "Choose…", identifier: key,
+        includes: { includes($0, for: key) },
+        enabled: { key != "project" || $0["archived"] as? Bool != true },
+        didSelect: { row in
+          if key == "session" {
+            fields["turn"] = row?["turn"] as? String
+            approvals = (row?["approvals"] as? [Record] ?? []).compactMap(IdentifiedRow.init)
+            fields["request"] = approvals.count == 1 ? approvals[0].id : nil
+          }
+        })
+    } else if key == "id" && action != .inspectAssignment {
+      LabeledContent(
+        "Selected record", value: IdentifiedRow(selected)?.choiceTitle ?? rowTitle(selected))
+    } else if key == "turn" {
+      LabeledContent("Active turn", value: fields["turn"] ?? "No active turn")
+    } else if key == "request" {
+      Picker(fieldTitle(key), selection: binding(key)) {
+        Text(approvals.isEmpty ? "No pending requests" : "Choose…").tag("")
+        ForEach(approvals) { item in Text(item.choiceTitle).tag(item.id) }
+      }.disabled(approvals.isEmpty).accessibilityIdentifier(key)
+    } else if key == "days" {
+      WeekdayPicker(value: binding(key))
+    } else if key == "zone" {
+      let zones = Set(TimeZone.knownTimeZoneIdentifiers + ["UTC", fields[key] ?? "UTC"]).sorted()
+      Picker(fieldTitle(key), selection: binding(key)) {
+        ForEach(zones, id: \.self) { Text($0).tag($0) }
+      }.accessibilityIdentifier(key)
+    } else if let options = key == "effort" && fields["harness"] == "claude"
+      ? Self.claudeEfforts : fixed[key]
+    {
       Picker(fieldTitle(key), selection: binding(key)) {
         ForEach(options, id: \.self) { Text($0.isEmpty ? "Default" : $0).tag($0) }
       }.accessibilityIdentifier(key)
@@ -142,19 +207,8 @@ struct ActionForm: View {
       VStack(alignment: .leading, spacing: 4) {
         HStack {
           Text(fieldTitle(key)).font(.headline)
-          if key == "assignmentId" || (key == "agentId" && action != .createAssignment) {
-            Text("Optional").font(.caption).foregroundStyle(.secondary)
-          }
           Spacer()
           if key == "prompt" { Button("Import file…") { importing = true } }
-          let records = key == "request" ? selected["approvals"] as? [Record] : choices[key]
-          if let records, !records.isEmpty {
-            Menu("Choose…") {
-              ForEach(records.compactMap(IdentifiedRow.init), id: \.id) { item in
-                Button(rowTitle(item.record) + " · " + item.id.prefix(8)) { fields[key] = item.id }
-              }
-            }.fixedSize()
-          }
         }
         if ["text", "prompt", "additionalDirs"].contains(key) {
           TextEditor(text: binding(key)).frame(minHeight: 62).border(.separator)
@@ -194,5 +248,104 @@ struct IdentifiedRow: Identifiable {
     guard let id = record["id"] as? String else { return nil }
     self.id = id
     self.record = record
+  }
+
+  var choiceTitle: String {
+    let title =
+      (record["request"] as? Record)?["tool_name"] as? String
+      ?? record["kind"] as? String ?? rowTitle(record)
+    var parts = [title]
+    if title != id { parts.append(String(id.prefix(8))) }
+    if record["archived"] as? Bool == true { parts.append("Archived") }
+    return parts.joined(separator: " · ")
+  }
+}
+
+struct RecordPicker: View {
+  let title: String
+  let source: Area
+  let client: OperatorClient
+  @Binding var selection: String
+  let placeholder: String
+  let identifier: String
+  var includes: (Record) -> Bool = { _ in true }
+  var enabled: (Record) -> Bool = { _ in true }
+  var didSelect: (Record?) -> Void = { _ in }
+
+  @State private var rows: [IdentifiedRow]?
+  @State private var error = ""
+  @State private var reload = UUID()
+
+  var body: some View {
+    let options = (rows ?? []).filter { includes($0.record) }
+    let available = options.contains { enabled($0.record) }
+    VStack(alignment: .leading) {
+      Picker(
+        title,
+        selection: Binding(
+          get: { options.contains(where: { $0.id == selection }) ? selection : "" },
+          set: { id in
+            let row = options.first { $0.id == id }?.record
+            guard id.isEmpty || row.map(enabled) == true else { return }
+            selection = id
+            didSelect(row)
+          })
+      ) {
+        Text(
+          rows == nil
+            ? (error.isEmpty ? "Loading…" : "Unavailable")
+            : available ? placeholder : "No available " + source.rawValue.lowercased()
+        ).tag("")
+        ForEach(options) { row in
+          Text(row.choiceTitle).tag(row.id).disabled(!enabled(row.record))
+        }
+      }.pickerStyle(.menu).disabled(options.isEmpty).accessibilityIdentifier(identifier)
+      if !error.isEmpty {
+        Text(error).font(.caption).foregroundStyle(.red)
+        Button("Retry") { reload = UUID() }
+      }
+    }
+    .task(id: reload) {
+      error = ""
+      do {
+        guard let response = try await client.request(["op": source.list]) as? [Record] else {
+          throw OperatorError("Unexpected list response.")
+        }
+        try Task.checkCancellation()
+        rows = response.compactMap(IdentifiedRow.init)
+        if !selection.isEmpty {
+          let current = rows?.first {
+            $0.id == selection && includes($0.record) && enabled($0.record)
+          }
+          if current == nil { selection = "" }
+          didSelect(current?.record)
+        }
+      } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+    }
+  }
+}
+
+private struct WeekdayPicker: View {
+  @Binding var value: String
+  let days = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+  var body: some View {
+    let selected = value.isEmpty ? days : value.components(separatedBy: ",")
+    VStack(alignment: .leading) {
+      Text("Days").font(.headline)
+      HStack {
+        ForEach(days, id: \.self) { day in
+          Toggle(
+            day.capitalized,
+            isOn: Binding(
+              get: { selected.contains(day) },
+              set: { checked in
+                value = days.filter { $0 == day ? checked : selected.contains($0) }
+                  .joined(separator: ",")
+              })
+          ).toggleStyle(.button).disabled(selected == [day])
+        }
+      }
+    }
   }
 }

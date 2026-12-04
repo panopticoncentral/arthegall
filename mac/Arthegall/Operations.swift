@@ -118,6 +118,10 @@ enum Action: String, Identifiable {
     default: ["id"]
     }
   }
+  func optionalReference(_ key: String) -> Bool {
+    key == "assignmentId" || (key == "agentId" && self != .createAssignment)
+  }
+
   func envelope(_ values: [String: String], commandID: String = UUID().uuidString.lowercased())
     throws -> Record
   {
@@ -134,7 +138,7 @@ enum Action: String, Identifiable {
         continue
       }
       if value.isEmpty {
-        if key == "assignmentId" || (key == "agentId" && self != .createAssignment)
+        if optionalReference(key)
           || (self == .editAgent && ["name", "prompt"].contains(key))
         {
           continue

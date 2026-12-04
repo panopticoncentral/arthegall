@@ -71,6 +71,7 @@ struct Workspace: View {
   @State private var selection: String?
   @State private var detail: Record = [:]
   @State private var action: Action?
+  @State private var actionTarget: Record = [:]
   @State private var error = ""
   @State private var filterProject = ""
   @State private var filterAgent = ""
@@ -105,12 +106,18 @@ struct Workspace: View {
       if filterOpen {
         HStack {
           if area == .commands {
-            TextField("Session ID", text: $filterSession)
+            RecordPicker(
+              title: "Session", source: .sessions, client: client, selection: $filterSession,
+              placeholder: "All sessions", identifier: "filter-session")
           } else {
-            TextField("Project ID", text: $filterProject)
-            TextField("Agent ID", text: $filterAgent)
+            RecordPicker(
+              title: "Project", source: .projects, client: client, selection: $filterProject,
+              placeholder: "All projects", identifier: "filter-project")
+            RecordPicker(
+              title: "Agent", source: .agents, client: client, selection: $filterAgent,
+              placeholder: "All agents", identifier: "filter-agent")
           }
-        }
+        }.id(refreshID)
       }
       ViewThatFits(in: .horizontal) {
         HStack { ForEach(area.actions) { item in actionButton(item) } }
@@ -201,7 +208,7 @@ struct Workspace: View {
         }
       }
       .sheet(item: $action, onDismiss: { refreshID = UUID() }) { item in
-        ActionForm(action: item, selected: detail, client: client) { response in
+        ActionForm(action: item, selected: actionTarget, client: client) { response in
           result = response
           if item == .launch {
             selection = response["session"] as? String
@@ -214,8 +221,14 @@ struct Workspace: View {
       }
   }
   func actionButton(_ item: Action) -> some View {
-    Button(item.rawValue) { action = item }.accessibilityIdentifier(
-      "action-" + item.op + (item == .scheduleSend ? "-send" : ""))
+    let hasSelection = selection != nil && detail["id"] as? String == selection
+    let requiresSelection = item.fields.contains("id") && item != .inspectAssignment
+    return Button(item.rawValue) {
+      actionTarget = hasSelection ? detail : [:]
+      action = item
+    }
+    .disabled(requiresSelection && !hasSelection)
+    .accessibilityIdentifier("action-" + item.op + (item == .scheduleSend ? "-send" : ""))
   }
   func summary(_ row: Record) -> String {
     let state =

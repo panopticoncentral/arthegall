@@ -52,6 +52,16 @@ import XCTest
       app.descendants(matching: .any).matching(identifier: "nav-" + area.rawValue).firstMatch
         .click()
     }
+    func choose(_ key: String, label: String) throws {
+      let picker = app.popUpButtons[key]
+      let enabled = NSPredicate(format: "exists == true AND enabled == true")
+      let ready = XCTNSPredicateExpectation(predicate: enabled, object: picker)
+      XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed)
+      picker.click()
+      let option = app.menuItems[label].firstMatch
+      XCTAssertTrue(option.waitForExistence(timeout: 3), app.debugDescription)
+      option.click()
+    }
     func form(_ action: Action, _ fields: [String: String]) throws {
       let identifier = "action-" + action.op + (action == .scheduleSend ? "-send" : "")
       if !app.buttons[identifier].exists && app.menuButtons["More actions"].exists {
@@ -61,9 +71,8 @@ import XCTest
         try button(identifier)
       }
       for (key, value) in fields {
-        if key == "harness" {
-          app.popUpButtons[key].click()
-          app.menuItems[value].firstMatch.click()
+        if ["harness", "runner", "project", "agentId", "session"].contains(key) {
+          try choose(key, label: value)
           continue
         }
         let text =
@@ -97,20 +106,41 @@ import XCTest
       try await list("runners").first { $0["connectionState"] as? String == "ready" }
     }
     let runnerID = try id(runner)
+    let runnerLabel = try XCTUnwrap(runner["name"] as? String) + " · " + runnerID.prefix(8)
     nav(.projects)
-    try form(.addProject, ["runner": runnerID, "name": "Operator project", "cwd": work.path])
+    try form(.addProject, ["runner": runnerLabel, "name": "Operator project", "cwd": work.path])
     let projects = try await list("project-list")
     let project = try id(XCTUnwrap(projects.first))
+    let projectLabel = "Operator project · " + project.prefix(8)
+    let other = try await act(
+      .addProject,
+      [
+        "runner": runnerID, "name": "Other project", "cwd": root.path,
+      ])
+    let otherLabel = "Other project · " + (try id(other)).prefix(8)
     nav(.agents)
     try form(.addAgent, ["name": "Reviewer", "prompt": "Review the work."])
     let agents = try await list("agent-list")
     let agent = try id(XCTUnwrap(agents.first))
     nav(.sessions)
     try form(
-      .launch, ["project": project, "agentId": agent, "harness": "claude", "text": "First report"])
+      .launch,
+      [
+        "project": projectLabel, "agentId": "Reviewer · " + agent.prefix(8), "harness": "claude",
+        "text": "First report",
+      ])
     let sessions = try await list("sessions")
     let session = try id(XCTUnwrap(sessions.first))
-    try form(.send, ["session": session, "text": "Finish the report"])
+    XCTAssertEqual(sessions.first?["project"] as? String, project)
+    XCTAssertEqual((sessions.first?["agent"] as? Record)?["id"] as? String, agent)
+    try button("Filter")
+    try choose("filter-project", label: otherLabel)
+    XCTAssertTrue(app.staticTexts["No records"].waitForExistence(timeout: 8))
+    try choose("filter-project", label: "All projects")
+    let sessionRow = app.descendants(matching: .any).matching(identifier: "row-" + session)
+      .firstMatch
+    XCTAssertTrue(sessionRow.waitForExistence(timeout: 8))
+    try form(.send, ["session": "claude · " + session.prefix(8), "text": "Finish the report"])
     _ = try await waitFor("completed follow-up") {
       let rows = try await list("history", ["session": session])
       return rows.filter {
