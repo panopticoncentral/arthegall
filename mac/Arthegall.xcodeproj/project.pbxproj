@@ -4,6 +4,24 @@
 	classes = {};
 	objectVersion = 56;
 	objects = {
+		B1A4E72C908F42C4AA6985D0 /* Assets.xcassets */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = folder.assetcatalog;
+			path = Assets.xcassets;
+			sourceTree = "<group>";
+		};
+		BA6F640F6B6348F8A09C45EF /* Assets.xcassets in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = B1A4E72C908F42C4AA6985D0 /* Assets.xcassets */;
+		};
+		1B08E376876A47A4BF550088 /* Arthegall Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BA6F640F6B6348F8A09C45EF /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		616A185DF4C9515B54530846 /* ActionForm.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
@@ -57,6 +75,7 @@
 			children = (
 							616A185DF4C9515B54530846 /* ActionForm.swift */,
 							4411227784337DBB3AE28994 /* App.swift */,
+							B1A4E72C908F42C4AA6985D0 /* Assets.xcassets */,
 							CFA8E71BA031AC74ADEBE9CB /* Client.swift */,
 							7FADFE81EB4AC4BC36176F76 /* Operations.swift */,
 							1200156F9FDB3A662D94CF69 /* Services.swift */,
@@ -204,6 +223,7 @@
 		6ACD39541DE0E05B9875DA64 /* Arthegall Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				PRODUCT_BUNDLE_IDENTIFIER = org.arthegall.mac;
                 INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect to your Arthegall control plane on the local network.";
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -216,6 +236,7 @@
 		E42C57EDFCE08CE69876A02A /* Arthegall Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				PRODUCT_BUNDLE_IDENTIFIER = org.arthegall.mac;
                 INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect to your Arthegall control plane on the local network.";
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -281,6 +302,7 @@
 			buildConfigurationList = 2DB0ACE82CFAE304D89E62A8 /* Arthegall Configurations */;
 			buildPhases = (
 							02D263FD8B696CFD8EA24446 /* Arthegall Sources */,
+							1B08E376876A47A4BF550088 /* Arthegall Resources */,
 							FC57D452872440E161405AA4 /* Bundle services */,
 						);
 			buildRules = ();

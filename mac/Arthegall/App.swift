@@ -1,7 +1,18 @@
 import SwiftUI
 
+final class AppDelegate: NSObject, NSApplicationDelegate {
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    guard let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+      let icon = NSImage(contentsOf: url)
+    else { return }
+    NSApp.applicationIconImage = icon
+  }
+}
+
 @main
 struct ArthegallApp: App {
+  @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+
   init() { umask(0o077) }
   var body: some Scene {
     Window("Arthegall", id: "operator") { OperatorWindow() }.defaultSize(width: 1080, height: 740)
