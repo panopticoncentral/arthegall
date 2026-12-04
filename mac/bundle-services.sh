@@ -12,7 +12,8 @@ for dependency in $dependencies; do
       exit 1
     fi
     echo "Installing missing service dependencies with npm ci"
-    (cd "$repo" && npm ci --no-audit --no-fund)
+    # Fetch the tarball URLs recorded in the lockfile even if npm is configured for another registry.
+    (cd "$repo" && npm ci --no-audit --no-fund --replace-registry-host=never)
     break
   fi
 done
