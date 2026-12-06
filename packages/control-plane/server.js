@@ -85,12 +85,35 @@ export function serve(dir, opt) {
   });
   const live = new Map(),
     codes = new Map();
+  let closed = false;
+  const maxUnauthenticated = 128;
+  const maxPendingPairs = 64;
+  const stampIntervalMs = 15000;
+  const readOnlyOps = new Set([
+    "operator-device-list",
+    "runners",
+    "project-list",
+    "agent-list",
+    "agent-show",
+    "assignment-list",
+    "assignment-inspect",
+    "session-show",
+    "sessions",
+    "agent-sessions",
+    "schedule-list",
+    "schedule-history",
+    "commands",
+    "history",
+  ]);
   const send = (peer, msg) => peer.socket.send(JSON.stringify(msg));
-  function stamp(peer) {
+  function stamp(peer, force = false) {
+    const now = Date.now();
+    if (!force && now - (peer.lastStamped ?? 0) < stampIntervalMs) return;
     const r = store.runners.get(peer.id);
     if (r) {
-      r.lastSeen = new Date().toISOString();
+      r.lastSeen = new Date(now).toISOString();
       store.runners.put(r.id, r);
+      peer.lastStamped = now;
     }
   }
   function pump(peer) {
@@ -118,7 +141,7 @@ export function serve(dir, opt) {
     peer.id = r.id;
     delete r.compatibilityIssue;
     store.runners.put(r.id, r);
-    stamp(peer);
+    stamp(peer, true);
     if (prev && prev !== peer) prev.socket.terminate();
     send(peer, {
       op: "welcome",
@@ -135,6 +158,14 @@ export function serve(dir, opt) {
     });
   }
   ws.on("connection", (socket) => {
+    let unauthenticated = 0;
+    for (const client of ws.clients) {
+      if (client !== socket && !client.arthegallPeer?.id) unauthenticated++;
+    }
+    if (unauthenticated >= maxUnauthenticated) {
+      socket.close(1013, "too many pending connections");
+      return;
+    }
     const peer = {
       socket,
       nonce: randomBytes(32).toString("hex"),
@@ -151,7 +182,7 @@ export function serve(dir, opt) {
     });
     socket.on("close", () => {
       if (live.get(peer.id) === peer) {
-        stamp(peer);
+        if (!closed) stamp(peer, true);
         live.delete(peer.id);
       }
       if (peer.code) codes.delete(peer.code);
@@ -219,6 +250,8 @@ export function serve(dir, opt) {
             return;
           }
           if (m.runner) throw Error("unknown runner identity");
+          if (codes.size >= maxPendingPairs)
+            throw Error("too many pending pairing requests");
           peer.name = String(m.name ?? "runner").slice(0, 128);
           peer.code = randomBytes(6).toString("hex");
           peer.expires = Date.now() + 300000;
@@ -301,8 +334,14 @@ export function serve(dir, opt) {
     "SELECT id FROM operator_devices WHERE digest=?",
   );
   const socketPath = join(dir, "admin.sock");
-  if (existsSync(socketPath)) {
-    if (!lstatSync(socketPath).isSocket())
+  let existingSocket;
+  try {
+    existingSocket = lstatSync(socketPath);
+  } catch (e) {
+    if (e.code !== "ENOENT") throw e;
+  }
+  if (existingSocket) {
+    if (!existingSocket.isSocket())
       throw Error("admin socket path is occupied by a file");
     rmSync(socketPath);
   }
@@ -310,17 +349,22 @@ export function serve(dir, opt) {
     res.setHeader("Content-Type", "application/json");
     res.setHeader("Cache-Control", "no-store");
     try {
-      req.setEncoding("utf8");
-      let body = "";
+      const chunks = [];
+      let totalBytes = 0;
       for await (const chunk of req) {
-        body += chunk;
-        if (body.length > 1024 * 1024) throw Error("request too large");
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        totalBytes += buf.length;
+        if (totalBytes > 1024 * 1024) throw Error("request too large");
+        chunks.push(buf);
       }
       if (deviceDigest && !deviceByToken.get(deviceDigest)) {
         res.writeHead(401).end();
         return;
       }
-      const { op, ...a } = JSON.parse(body);
+      const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+        throw Error("expected a JSON object");
+      const { op, ...a } = parsed;
       if (deviceDigest && typeof op === "string" && op.startsWith("operator-device-")) {
         res.writeHead(403).end();
         return;
@@ -386,8 +430,13 @@ export function serve(dir, opt) {
       else if (op === "assignment-list") result = control.assignments.list(a);
       else if (op === "assignment-inspect")
         result = control.assignments.inspect(a.id);
-      else if (op === "session-show") result = control.session(a.id);
-      else if (op === "sessions" || op === "agent-sessions")
+      else if (op === "session-show") {
+        const s = control.session(a.id);
+        result =
+          s.closing && s.state !== "ended"
+            ? { ...s, activity: s.state, state: "ending" }
+            : s;
+      } else if (op === "sessions" || op === "agent-sessions")
         result = store.sessions
           .list()
           .filter((s) => a.project === undefined || s.project === a.project)
@@ -405,9 +454,9 @@ export function serve(dir, opt) {
       else if (op === "schedule-history")
         result = control.scheduler.history(a.id);
       else if (op === "commands")
-        result = store.commands
-          .list()
-          .filter((c) => !a.session || c.session === a.session);
+        result = a.session
+          ? store.sessionCommands(a.session)
+          : store.commands.list();
       else if (op === "history") {
         control.session(a.session);
         result = store.history(a.session, a.after ?? 0);
@@ -421,9 +470,12 @@ export function serve(dir, opt) {
         if (!args.commandId) throw Error("submit requires a command ID");
         result = control.action(action, args);
       } else result = control.action(op, a);
-      control.scheduler.advance(Date.now());
+      const isReadOnly = readOnlyOps.has(op);
+      if (!isReadOnly) control.scheduler.advance(Date.now());
       res.end(JSON.stringify(result));
-      for (const peer of live.values()) pump(peer);
+      if (!isReadOnly) {
+        for (const peer of live.values()) pump(peer);
+      }
     } catch (e) {
       res.statusCode = 400;
       res.end(JSON.stringify({ error: e.message }));
@@ -455,10 +507,16 @@ export function serve(dir, opt) {
     console.log("Runner listener", tls.address(), "certificate", cert),
   );
   const close = () => {
+    if (closed) return;
+    closed = true;
     clearInterval(timer);
+    for (const peer of live.values()) stamp(peer, true);
     for (const s of ws.clients) s.terminate();
     tls.close();
+    tls.closeAllConnections?.();
     admin.close();
+    admin.closeAllConnections?.();
+    store.db.close();
     lock.close();
   };
   process.once("SIGTERM", close);

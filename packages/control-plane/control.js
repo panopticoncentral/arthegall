@@ -6,7 +6,6 @@ import {
   sessionSettingsIssue,
 } from "@arthegall/shared/protocol";
 
-const open = new Set(["queued", "dispatching", "uncertain"]);
 const requireValue = (value, message) => {
   if (!value) throw Object.assign(Error(message), { code: "INVALID_ACTION" });
   return value;
@@ -253,15 +252,13 @@ export class Control {
         // Earlier databases stored a boolean without the end command ID.
         const active = s.endCommand
           ? this.command(s.endCommand)
-          : this.store.commands
-              .list()
-              .findLast((c) => c.session === s.id && c.type === "end");
+          : this.store
+              .sessionCommands(s.id)
+              .findLast((c) => c.type === "end");
         if (active && !["failed", "uncertain"].includes(active.status))
           return s;
       }
-      for (const c of this.store.commands
-        .list()
-        .filter((c) => c.session === s.id && c.status === "queued"))
+      for (const c of this.store.sessionQueuedCommands(s.id))
         this.cancelLocal(c, false);
       const end = this.add(s, "end", {}, commandId);
       Object.assign(s, { closing: true, endCommand: end.id, endError: null });
@@ -321,9 +318,7 @@ export class Control {
       s.state = "ended";
       this.scheduler.closeSession(s.id);
       this.store.sessions.put(s.id, s);
-      for (const next of this.store.commands
-        .list()
-        .filter((x) => x.session === s.id && x.status === "queued"))
+      for (const next of this.store.sessionQueuedCommands(s.id))
         this.cancelLocal(next, false);
     }
   }
@@ -345,14 +340,9 @@ export class Control {
       this.store.sessions.put(s.id, s);
       if (["failed", "ended"].includes(s.state)) {
         this.scheduler.closeSession(s.id);
-        for (const c of this.store.commands
-          .list()
-          .filter(
-            (c) =>
-              c.session === s.id &&
-              c.status === "queued" &&
-              isPromptCommand(c.type),
-          ))
+        for (const c of this.store
+          .sessionQueuedCommands(s.id)
+          .filter((c) => isPromptCommand(c.type)))
           this.cancelLocal(c, false);
       }
     } else if (e.type === "receipt") {
@@ -380,13 +370,7 @@ export class Control {
     }
   }
   unresolved(runner) {
-    return this.store.commands
-      .list()
-      .filter(
-        (c) =>
-          c.runner === runner &&
-          ["dispatching", "uncertain"].includes(c.status),
-      );
+    return this.store.unresolvedCommands(runner);
   }
   reconcile(runner, outcomes, sent) {
     this.store.transaction(() => {
@@ -426,15 +410,22 @@ export class Control {
     supportsSessionSettings = true,
     supportsAgents = false,
   ) {
+    const cmds = this.store.openCommands(runner);
+    if (!cmds.length) return [];
     const harnesses = this.store.runners.get(runner)?.harnesses ?? [];
-    const cmds = this.store.commands
-      .list()
-      .filter((c) => c.runner === runner && open.has(c.status));
+    const bySession = new Map();
+    for (const c of cmds) {
+      let group = bySession.get(c.session);
+      if (!group) {
+        group = [];
+        bySession.set(c.session, group);
+      }
+      group.push(c);
+    }
     const result = [];
-    for (const s of this.store.sessions
-      .list()
-      .filter((s) => s.runner === runner)) {
-      const group = cmds.filter((c) => c.session === s.id);
+    for (const s of this.store.runnerOpenSessions(runner)) {
+      if (s.runner !== runner) continue;
+      const group = bySession.get(s.id) ?? [];
       const c =
         group.find((c) => c.type === "end" && c.status !== "uncertain") ??
         group.find(

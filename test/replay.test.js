@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { maxMessageBytes } from "@arthegall/shared/protocol";
 import { replayBatch } from "../packages/runner/replay.js";
 import { IncomingEvent } from "../packages/control-plane/replay.js";
 
@@ -36,4 +37,8 @@ test("an interrupted oversized event restarts from its original sequence and rea
     if (offset + limit < body.length) assert.equal(row, undefined);
     else assert.deepEqual(row, { seq: 7, event });
   }
+  assert.throws(
+    () => new IncomingEvent(8, maxMessageBytes + 1, limit),
+    /invalid event length/,
+  );
 });

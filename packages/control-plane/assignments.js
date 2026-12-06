@@ -27,7 +27,8 @@ function currentActivity(members, nextLaunch) {
       priority(a) - priority(b) ||
       (a.waitingFor?.due ?? "").localeCompare(b.waitingFor?.due ?? ""),
   );
-  if (current.status === "ended") return { status: "idle", waitingFor: null };
+  if (!current || current.status === "ended")
+    return { status: "idle", waitingFor: null };
   return current;
 }
 

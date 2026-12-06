@@ -1,11 +1,10 @@
-import { replayPartBytes } from "@arthegall/shared/protocol";
+import { maxMessageBytes, replayPartBytes } from "@arthegall/shared/protocol";
 
 // One authenticated connection owns its incomplete event. Only the complete
 // JSON event is handed to the regular ingestion transaction.
 export class IncomingEvent {
   constructor(seq, bytes, partBytes = replayPartBytes) {
-    // SQLite's default maximum TEXT/BLOB length bounds a journal entry.
-    if (!Number.isSafeInteger(bytes) || bytes < 1 || bytes > 1_000_000_000)
+    if (!Number.isSafeInteger(bytes) || bytes < 1 || bytes > maxMessageBytes)
       throw Error("invalid event length");
     this.seq = seq;
     this.remaining = bytes;

@@ -22,6 +22,7 @@ function initialize(db, legacy) {
     CREATE TABLE IF NOT EXISTS operator_requests (id TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS commands (id TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS session_commands ON commands(json_extract(value,'$.session'));
+    CREATE INDEX IF NOT EXISTS open_commands ON commands(json_extract(value,'$.runner'),json_extract(value,'$.status')) WHERE json_extract(value,'$.status') IN ('queued','dispatching','uncertain');
     CREATE INDEX IF NOT EXISTS uncertain_commands ON commands(id) WHERE json_extract(value,'$.status')='uncertain';
     CREATE TABLE IF NOT EXISTS schedules (id TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS schedules_due ON schedules(json_extract(value,'$.nextDue'));
@@ -68,6 +69,61 @@ export class ControlStore extends SQLiteState {
     this.runners = new JsonTable(this.db, "runners");
     this.sessions = new JsonTable(this.db, "sessions");
     this.commands = new JsonTable(this.db, "commands");
+    this.openCommandsQuery = this.db.prepare(
+      `SELECT value FROM commands
+       WHERE json_extract(value,'$.runner')=?
+         AND json_extract(value,'$.status') IN ('queued','dispatching','uncertain')
+       ORDER BY rowid`,
+    );
+    this.unresolvedCommandsQuery = this.db.prepare(
+      `SELECT value FROM commands
+       WHERE json_extract(value,'$.runner')=?
+         AND json_extract(value,'$.status') IN ('dispatching','uncertain')
+       ORDER BY rowid`,
+    );
+    this.sessionCommandsQuery = this.db.prepare(
+      `SELECT value FROM commands
+       WHERE json_extract(value,'$.session')=?
+       ORDER BY rowid`,
+    );
+    this.sessionQueuedQuery = this.db.prepare(
+      `SELECT value FROM commands
+       WHERE json_extract(value,'$.session')=?
+         AND json_extract(value,'$.status')='queued'
+       ORDER BY rowid`,
+    );
+    this.runnerOpenSessionsQuery = this.db.prepare(
+      `SELECT value FROM sessions
+       WHERE id IN (
+         SELECT DISTINCT json_extract(value,'$.session') FROM commands
+         WHERE json_extract(value,'$.runner')=?
+           AND json_extract(value,'$.status') IN ('queued','dispatching','uncertain')
+       )
+       ORDER BY rowid`,
+    );
+  }
+  openCommands(runner) {
+    return this.openCommandsQuery.all(runner).map((row) => JSON.parse(row.value));
+  }
+  unresolvedCommands(runner) {
+    return this.unresolvedCommandsQuery
+      .all(runner)
+      .map((row) => JSON.parse(row.value));
+  }
+  sessionCommands(session) {
+    return this.sessionCommandsQuery
+      .all(session)
+      .map((row) => JSON.parse(row.value));
+  }
+  sessionQueuedCommands(session) {
+    return this.sessionQueuedQuery
+      .all(session)
+      .map((row) => JSON.parse(row.value));
+  }
+  runnerOpenSessions(runner) {
+    return this.runnerOpenSessionsQuery
+      .all(runner)
+      .map((row) => JSON.parse(row.value));
   }
   sequence(runner) {
     return this.db
