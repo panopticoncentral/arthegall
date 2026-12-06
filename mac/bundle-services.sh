@@ -24,5 +24,6 @@ for role in control-plane runner shared; do
   /usr/bin/rsync -a --delete "$repo/packages/$role/" "$dest/@arthegall/$role/"
 done
 for dependency in $dependencies; do
-  cp -R "$repo/node_modules/$dependency" "$dest/"
+  mkdir -p "$dest/$dependency"
+  /usr/bin/rsync -a --delete "$repo/node_modules/$dependency/" "$dest/$dependency/"
 done

@@ -279,7 +279,7 @@ struct ActionForm: View {
           !FileManager.default.fileExists(atPath: client.pending.path)
             || request["commandId"] == nil
         else {
-          throw OperatorError("Close this form and retry the pending request first.")
+          throw OperatorError("Close this form and retry or discard the pending request first.")
         }
         guard let result = try await client.perform(request) as? Record else {
           throw OperatorError("Unexpected response.")

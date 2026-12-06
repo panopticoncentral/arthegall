@@ -22,7 +22,7 @@ The app requires macOS 14 or later and includes both JavaScript services and the
 4. Use **Sessions → Launch session** for a conversation, or **Assignments → Create assignment** for work that can span conversations. Select a session to follow activity. Use its current turn and pending requests to steer, interrupt, approve, or deny. **Commands** shows queued work and delivery outcomes.
 5. Use **Schedules** to schedule a launch or follow-up, preview upcoming occurrences, and inspect occurrence history. Assignment completion and withdrawal also close linked sessions and cancel future work for that assignment.
 
-Choose a record to prefill its actions. Reference fields accept an ID or a choice from the control plane. A session launch can also target a runner directory directly. Launch forms include model, effort and harness-specific permissions. History supports a starting sequence and continuous updates. If a reply is lost, **Retry saved request** resends the original request ID and arguments.
+Choose a record to prefill its actions. Reference fields accept an ID or a choice from the control plane. A session launch can also target a runner directory directly. Launch forms include model, effort and harness-specific permissions. Session activity merges streaming deltas and updates tool calls in place, with inline approval buttons and a follow-up/steering composer. History supports a starting sequence and continuous updates without resetting when pausing Follow. If a reply is lost, **Retry saved request** resends the original request ID and arguments, or **Discard…** clears a stuck request after confirmation.
 
 Quitting the app leaves services running in the current macOS login session. **Stop** in Setup unloads a service started by the app. To switch an existing installation to app-managed services, stop its previous service owner and select the same state directories before starting. Keep the runner directory on its original machine to preserve its identity and native session references.
 
@@ -111,7 +111,7 @@ For a remote runner, configure the control plane’s listen address and TLS host
 arthegall-runner --name workstation --url wss://control.example.net:7843/runner --ca /path/to/server.crt
 ```
 
-A publicly trusted server certificate can use the default trust store. On subsequent starts the runner reads its URL, certificate and identity from its saved state. The default directories are `~/.arthegall/control` and `~/.arthegall/runner`. Both services accept `--dir` and their respective `ARTHEGALL_CONTROL_DIR` or `ARTHEGALL_RUNNER_DIR` environment variables.
+A publicly trusted server certificate can use the default trust store. On subsequent starts the runner reads its URL, certificate and identity from its saved state. To rotate an expired server certificate or move the control plane URL without losing the runner's identity, restart the runner once with `--update-ca /path/to/new.crt` (or `--use-system-ca`) and/or `--update-url wss://new-host:7843/runner`. The default directories are `~/.arthegall/control` and `~/.arthegall/runner`. Both services accept `--dir` and their respective `ARTHEGALL_CONTROL_DIR` or `ARTHEGALL_RUNNER_DIR` environment variables.
 
 ## Validation
 

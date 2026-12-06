@@ -202,3 +202,197 @@ func fieldTitle(_ key: String) -> String {
     "permissionPrompts": "Permission prompts",
   ][key] ?? key.capitalized
 }
+
+struct TimelineEntry: Identifiable {
+  enum Kind: String {
+    case user, assistant, tool, result, turn, session, receipt, other
+  }
+
+  let id: String
+  var firstSeq: Int
+  var lastSeq: Int
+  var kind: Kind
+  var title: String
+  var snapshotText: String
+  var streamedText: String
+  var status: String?
+  var time: String?
+  var raw: Record
+
+  var displayText: String {
+    snapshotText.isEmpty ? streamedText : snapshotText
+  }
+
+  var isStatusEvent: Bool {
+    kind == .session || kind == .receipt || kind == .turn
+  }
+}
+
+// Coalesces streaming deltas and updates item snapshots in place by native item ID.
+struct SessionTimeline {
+  private(set) var entries: [TimelineEntry] = []
+  private(set) var cursor: Int = 0
+  private(set) var eventCount: Int = 0
+  private var itemIndex: [String: Int] = [:]
+
+  mutating func reset(after: Int = 0) {
+    entries.removeAll()
+    itemIndex.removeAll()
+    cursor = after
+    eventCount = 0
+  }
+
+  mutating func ingest(_ batch: [Record]) {
+    for row in batch {
+      guard let seq = row["seq"] as? Int else { continue }
+      if seq <= cursor { continue }
+      cursor = seq
+      eventCount += 1
+      let type = row["type"] as? String ?? ""
+      let time = row["time"] as? String
+
+      if type == "delta", let itemID = row["item"] as? String {
+        let chunk = row["text"] as? String ?? ""
+        if let idx = itemIndex[itemID] {
+          entries[idx].streamedText += chunk
+          entries[idx].lastSeq = seq
+          if let time { entries[idx].time = time }
+          entries[idx].raw = row
+        } else {
+          let entry = TimelineEntry(
+            id: "item:" + itemID, firstSeq: seq, lastSeq: seq, kind: .assistant,
+            title: "Streaming", snapshotText: "", streamedText: chunk, status: "streaming",
+            time: time, raw: row)
+          itemIndex[itemID] = entries.count
+          entries.append(entry)
+        }
+        continue
+      }
+
+      if type == "item", let itemID = row["item"] as? String {
+        let value = row["value"] as? Record ?? [:]
+        let parsed = Self.parseItem(value)
+        if let idx = itemIndex[itemID] {
+          entries[idx].lastSeq = seq
+          entries[idx].kind = parsed.kind
+          entries[idx].title = parsed.title
+          if !parsed.text.isEmpty {
+            entries[idx].snapshotText = parsed.text
+            entries[idx].streamedText = ""
+          }
+          entries[idx].status = parsed.status
+          if let time { entries[idx].time = time }
+          entries[idx].raw = row
+        } else {
+          let entry = TimelineEntry(
+            id: "item:" + itemID, firstSeq: seq, lastSeq: seq, kind: parsed.kind,
+            title: parsed.title, snapshotText: parsed.text, streamedText: "",
+            status: parsed.status, time: time, raw: row)
+          itemIndex[itemID] = entries.count
+          entries.append(entry)
+        }
+        continue
+      }
+
+      if type == "session" {
+        let state = row["state"] as? String ?? "update"
+        let detail = row["detail"] as? String ?? ""
+        entries.append(
+          TimelineEntry(
+            id: "seq:\(seq)", firstSeq: seq, lastSeq: seq, kind: .session,
+            title: "Session · " + state, snapshotText: detail, streamedText: "", status: state,
+            time: time, raw: row))
+      } else if type == "receipt" {
+        let status = row["status"] as? String ?? ""
+        let cmdType = row["commandType"] as? String
+        let title =
+          cmdType == "steer" ? "Steer · " + status : "Command · " + status
+        let detail = (row["text"] as? String) ?? (row["detail"] as? String) ?? ""
+        entries.append(
+          TimelineEntry(
+            id: "seq:\(seq)", firstSeq: seq, lastSeq: seq, kind: .receipt,
+            title: title, snapshotText: detail, streamedText: "", status: status, time: time,
+            raw: row))
+      } else {
+        entries.append(
+          TimelineEntry(
+            id: "seq:\(seq)", firstSeq: seq, lastSeq: seq, kind: .other,
+            title: type.isEmpty ? "Event" : type.capitalized,
+            snapshotText: (row["text"] as? String) ?? "", streamedText: "", status: nil,
+            time: time, raw: row))
+      }
+    }
+  }
+
+  private static func extractContentText(_ content: Any?) -> String {
+    if let text = content as? String { return text }
+    guard let blocks = content as? [Record] else { return "" }
+    var parts: [String] = []
+    for block in blocks {
+      let blockType = block["type"] as? String ?? ""
+      if let text = block["text"] as? String, !text.isEmpty {
+        parts.append(text)
+      } else if blockType == "tool_use", let name = block["name"] as? String {
+        let summary = block["input"].map { formatted($0) } ?? ""
+        parts.append(summary.isEmpty ? "Tool: \(name)" : "Tool: \(name)\n\(summary)")
+      } else if blockType == "tool_result" {
+        let body = extractContentText(block["content"])
+        if !body.isEmpty { parts.append(body) }
+      }
+    }
+    return parts.joined(separator: "\n")
+  }
+
+  private static func parseItem(_ value: Record) -> (
+    kind: TimelineEntry.Kind, title: String, text: String, status: String?
+  ) {
+    let type = value["type"] as? String ?? ""
+    switch type {
+    case "user", "userMessage":
+      let text = (value["text"] as? String) ?? extractContentText(value["content"])
+      return (.user, "Operator", text, nil)
+    case "assistant", "agentMessage":
+      let text = (value["text"] as? String) ?? extractContentText(value["content"])
+      let blocks = value["content"] as? [Record] ?? []
+      let hasToolUse = blocks.contains { ($0["type"] as? String) == "tool_use" }
+      let hasText = blocks.contains {
+        ($0["type"] as? String) == "text"
+          && !(($0["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ?? true)
+      }
+      if hasToolUse && !hasText {
+        let names = blocks.compactMap { $0["name"] as? String }.joined(separator: ", ")
+        return (.tool, names.isEmpty ? "Tool use" : names, text, nil)
+      }
+      return (.assistant, "Assistant", text, value["phase"] as? String)
+    case "commandExecution":
+      let command = value["command"] as? String ?? "Command"
+      let output =
+        (value["aggregatedOutput"] as? String) ?? (value["output"] as? String)
+        ?? (value["text"] as? String) ?? ""
+      return (.tool, command, output, value["status"] as? String)
+    case "fileChange":
+      let title = "File change"
+      let text =
+        (value["text"] as? String)
+        ?? (value["changes"].map { formatted($0) } ?? "")
+      return (.tool, title, text, value["status"] as? String)
+    case "result":
+      let status = value["status"] as? String
+      let text = (value["text"] as? String) ?? ""
+      return (.result, "Result", text, status)
+    case "turn":
+      let status = value["status"] as? String ?? ""
+      let err = (value["error"] as? Record)?["message"] as? String ?? ""
+      return (.turn, "Turn · " + status, err, status)
+    default:
+      let text = (value["text"] as? String) ?? extractContentText(value["content"])
+      return (
+        type.isEmpty ? .other : .tool,
+        type.isEmpty ? "Item" : type,
+        text,
+        value["status"] as? String
+      )
+    }
+  }
+}

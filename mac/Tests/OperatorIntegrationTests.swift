@@ -23,6 +23,71 @@ import XCTest
     XCTAssertThrowsError(try RemoteConnection.parseReply(Data(header.utf8) + body.dropLast()))
     let unauthorized = Data("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n".utf8)
     XCTAssertEqual(try RemoteConnection.parseReply(unauthorized).0, 401)
+    let chunked = Data(
+      "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n"
+        .utf8)
+    let (chunkedStatus, chunkedBody) = try RemoteConnection.parseReply(chunked)
+    XCTAssertEqual(chunkedStatus, 200)
+    XCTAssertEqual(String(decoding: chunkedBody, as: UTF8.self), "hello world")
+    let truncatedChunk = Data("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhel".utf8)
+    XCTAssertThrowsError(try RemoteConnection.parseReply(truncatedChunk))
+  }
+
+  func testSessionTimelineCoalescesDeltasAndUpdatesItemsInPlace() {
+    var timeline = SessionTimeline()
+    timeline.ingest([
+      [
+        "seq": 1, "type": "item", "item": "cmd-1",
+        "value": ["type": "commandExecution", "command": "npm test", "status": "inProgress"],
+      ],
+      ["seq": 2, "type": "delta", "item": "cmd-1", "text": "PASS "],
+      ["seq": 3, "type": "delta", "item": "cmd-1", "text": "all 57"],
+      ["seq": 4, "type": "delta", "item": "msg-1", "text": "Done "],
+      ["seq": 5, "type": "delta", "item": "msg-1", "text": "now."],
+    ])
+    XCTAssertEqual(timeline.cursor, 5)
+    XCTAssertEqual(timeline.eventCount, 5)
+    XCTAssertEqual(timeline.entries.count, 2)
+    XCTAssertEqual(timeline.entries[0].id, "item:cmd-1")
+    XCTAssertEqual(timeline.entries[0].displayText, "PASS all 57")
+    XCTAssertEqual(timeline.entries[1].id, "item:msg-1")
+    XCTAssertEqual(timeline.entries[1].displayText, "Done now.")
+
+    // Item completion updates existing entries in place; duplicate seq is ignored.
+    timeline.ingest([
+      ["seq": 5, "type": "delta", "item": "msg-1", "text": "duplicate"],
+      [
+        "seq": 6, "type": "item", "item": "cmd-1",
+        "value": [
+          "type": "commandExecution", "command": "npm test", "status": "completed",
+          "aggregatedOutput": "PASS all 57\n",
+        ],
+      ],
+      [
+        "seq": 7, "type": "item", "item": "msg-1",
+        "value": ["type": "agentMessage", "text": "Done now.", "phase": "final_answer"],
+      ],
+    ])
+    XCTAssertEqual(timeline.cursor, 7)
+    XCTAssertEqual(timeline.entries.count, 2)
+    XCTAssertEqual(timeline.entries[0].status, "completed")
+    XCTAssertEqual(timeline.entries[0].displayText, "PASS all 57\n")
+    XCTAssertEqual(timeline.entries[1].kind, .assistant)
+    XCTAssertEqual(timeline.entries[1].displayText, "Done now.")
+  }
+
+  func testDiscardPendingRequest() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "ag-pending-" + UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let client = OperatorClient(directory: dir)
+    let envelope = try Action.addAgent.envelope(["name": "Bot", "prompt": "Help"])
+    try JSONSerialization.data(withJSONObject: envelope).write(to: client.pending)
+    XCTAssertEqual(client.pendingSummary()?.action, "agent-add")
+    try client.discardPending()
+    XCTAssertFalse(FileManager.default.fileExists(atPath: client.pending.path))
+    XCTAssertNil(client.pendingSummary())
   }
 
   func testRemoteOperatorWorkflow() async throws {
