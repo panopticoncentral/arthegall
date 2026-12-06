@@ -25,14 +25,65 @@ export class Runner {
     this.sessions = new Map();
     this.lanes = new Map();
     this.retryTimers = new Map();
+    this.pendingDeltas = new Map();
+    this.deltaTimer = null;
+    this.stopping = false;
+  }
+  appendPendingDeltas() {
+    if (this.deltaTimer) {
+      clearTimeout(this.deltaTimer);
+      this.deltaTimer = null;
+    }
+    if (!this.pendingDeltas.size) return false;
+    const entries = [...this.pendingDeltas.values()];
+    this.pendingDeltas.clear();
+    const time = new Date().toISOString();
+    for (const entry of entries) {
+      this.store.append({
+        type: "delta",
+        session: entry.session,
+        item: entry.item,
+        text: entry.text,
+        time,
+      });
+    }
+    return true;
+  }
+  flushDeltas() {
+    if (!this.pendingDeltas.size) return;
+    this.store.transaction(() => {
+      this.appendPendingDeltas();
+    });
+    if (!this.stopping) queueMicrotask(() => this.flush());
+  }
+  bufferDelta(session, item, text) {
+    if (!text) return;
+    const key = session + "\0" + item;
+    let entry = this.pendingDeltas.get(key);
+    if (entry) entry.text += text;
+    else {
+      entry = { session, item, text };
+      this.pendingDeltas.set(key, entry);
+    }
+    if (entry.text.length >= 32768) {
+      this.flushDeltas();
+      return;
+    }
+    if (!this.deltaTimer) {
+      this.deltaTimer = setTimeout(() => {
+        this.deltaTimer = null;
+        if (!this.stopping) this.flushDeltas();
+      }, 50);
+    }
   }
   record(type, fields) {
+    this.appendPendingDeltas();
     this.store.append({
       type,
       ...fields,
       time: new Date().toISOString(),
     });
-    queueMicrotask(() => this.flush());
+    if (!this.stopping) queueMicrotask(() => this.flush());
   }
   update(s, patch) {
     Object.assign(s, patch);
@@ -96,8 +147,7 @@ export class Runner {
       confirm: (id) => done(id, "delivered"),
       fail: (id, why) => done(id, "failed", why),
       uncertain: (id, why) => done(id, "uncertain", why),
-      delta: (item, text) =>
-        this.record("delta", { session: s.id, item, text }),
+      delta: (item, text) => this.bufferDelta(s.id, item, text),
       activity: (id, value) => {
         if (!id) return;
         const key = s.id + "/" + id;
@@ -177,6 +227,7 @@ export class Runner {
     if (s.state === "ended") return;
     this.adapters.get(s.id)?.close();
     this.adapters.delete(s.id);
+    this.harnesses.get(s.harness)?.cleanup?.(s);
     this.update(s, { state: "ended", turn: null, approvals: [] });
     if (s.closing) {
       const c = this.store.receipts.get(s.closing);
@@ -350,6 +401,7 @@ export class Runner {
     const harnesses = await Promise.all(
       Array.from(this.harnesses.values(), (harness) => harness.probe()),
     );
+    if (this.stopping) return;
     if (
       JSON.stringify(harnesses) !==
       JSON.stringify(this.store.settings.get("inventory"))
@@ -362,6 +414,7 @@ export class Runner {
   }
   flush() {
     if (
+      this.stopping ||
       !this.online ||
       this.inflight ||
       this.socket?.readyState !== WebSocket.OPEN
@@ -394,9 +447,29 @@ export class Runner {
   send(m) {
     this.socket.send(JSON.stringify(m));
   }
+  stop() {
+    if (this.stopping) return;
+    this.stopping = true;
+    clearInterval(this.inventoryTimer);
+    clearInterval(this.watchdog);
+    clearTimeout(this.reconnectTimer);
+    for (const timer of this.retryTimers.values()) clearTimeout(timer);
+    this.retryTimers.clear();
+    try {
+      this.flushDeltas();
+    } catch {}
+    if (this.socket) {
+      if (this.socket.readyState === WebSocket.OPEN)
+        this.socket.close(1000, "runner shutting down");
+      else this.socket.terminate();
+    }
+    this.store.db.close();
+    this.lock.close();
+  }
   connect(config) {
     let backoff = 500;
     const open = () => {
+      if (this.stopping) return;
       const ws = new WebSocket(config.url, {
         ca: config.ca,
         handshakeTimeout: 10000,
@@ -408,26 +481,34 @@ export class Runner {
       const watchdog = setInterval(() => {
         if (Date.now() - lastInbound > 48000) ws.terminate();
       }, 1000);
+      this.watchdog = watchdog;
       ws.on("ping", () => {
         lastInbound = Date.now();
       });
-      ws.on("error", (e) => console.error("connection:", e.message));
+      ws.on("error", (e) => {
+        if (!this.stopping) console.error("connection:", e.message);
+      });
       ws.on("close", (code, reason) => {
         if (code === 4002) {
           console.error("Runner incompatible:", reason.toString());
           backoff = 30000;
         }
         clearInterval(watchdog);
+        if (this.watchdog === watchdog) this.watchdog = null;
         this.online = false;
         this.ready = false;
         this.inflight = false;
         this.remainingEvent = null;
-        setTimeout(open, backoff + (Math.random() * backoff) / 4);
+        if (this.stopping) return;
+        this.reconnectTimer = setTimeout(
+          open,
+          backoff + (Math.random() * backoff) / 4,
+        );
         backoff = Math.min(15000, backoff * 2);
       });
       ws.on("message", (buf) => {
         try {
-          if (ws.readyState !== WebSocket.OPEN) return;
+          if (this.stopping || ws.readyState !== WebSocket.OPEN) return;
           lastInbound = Date.now();
           const m = decodeControlMessage(buf);
           if (phase === "challenge" && m.op !== "challenge")
@@ -522,10 +603,13 @@ export class Runner {
     open();
   }
 }
-export async function run(dir, opt) {
-  const r = new Runner(dir);
-  let config = r.store.settings.get("identity");
+export function configureIdentity(store, opt) {
+  if (opt["update-ca"] && opt["use-system-ca"])
+    throw Error("cannot combine --update-ca and --use-system-ca");
+  let config = store.settings.get("identity");
   if (!config) {
+    if (opt["update-url"] || opt["update-ca"] || opt["use-system-ca"])
+      throw Error("cannot update settings before the runner is initialized");
     const url = opt.url ?? opt["default-url"];
     if (!url || new URL(url).protocol !== "wss:")
       throw Error("first run requires --url wss://host:port/runner");
@@ -539,11 +623,50 @@ export async function run(dir, opt) {
       url,
       ca: opt.ca ? readFileSync(opt.ca, "utf8") : undefined,
     };
-    r.store.settings.put("identity", config);
-  } else if (opt.url && config.url !== opt.url)
+    store.settings.put("identity", config);
+    return config;
+  }
+  let changed = false;
+  if (opt["update-url"]) {
+    if (new URL(opt["update-url"]).protocol !== "wss:")
+      throw Error("--update-url requires wss://host:port/runner");
+    config.url = opt["update-url"];
+    changed = true;
+  } else if (opt.url && config.url !== opt.url) {
     throw Error("state directory belongs to another control plane");
+  }
+  if (opt["update-ca"]) {
+    config.ca = readFileSync(opt["update-ca"], "utf8");
+    changed = true;
+  } else if (opt["use-system-ca"]) {
+    delete config.ca;
+    changed = true;
+  }
+  if (changed) store.settings.put("identity", config);
+  return config;
+}
+export async function run(dir, opt) {
+  const r = new Runner(dir);
+  let config;
+  try {
+    config = configureIdentity(r.store, opt);
+  } catch (error) {
+    r.store.db.close();
+    r.lock.close();
+    throw error;
+  }
+  const stop = () => {
+    r.stop();
+    process.exit(0);
+  };
+  process.once("SIGTERM", stop);
+  process.once("SIGINT", stop);
   r.boot();
   await r.inventory();
-  setInterval(() => r.inventory().catch(console.error), 30000);
+  if (r.stopping) return;
+  r.inventoryTimer = setInterval(
+    () => r.inventory().catch(console.error),
+    300000,
+  );
   r.connect(config);
 }

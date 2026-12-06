@@ -31,11 +31,24 @@ export class CodexHost {
       this.starting = null;
     });
     await this.starting;
-    return connect(this.path);
+    for (let i = 0; i < 20; i++) {
+      try {
+        return await connect(this.path);
+      } catch (e) {
+        if (!["ENOENT", "ECONNREFUSED"].includes(e.code) || i === 19) throw e;
+        await delay(100);
+      }
+    }
   }
   async start() {
-    if (existsSync(this.path)) {
-      if (!lstatSync(this.path).isSocket())
+    let existing;
+    try {
+      existing = lstatSync(this.path);
+    } catch (e) {
+      if (e.code !== "ENOENT") throw e;
+    }
+    if (existing) {
+      if (!existing.isSocket())
         throw Error("Codex socket path is occupied by a file");
       rmSync(this.path);
     }

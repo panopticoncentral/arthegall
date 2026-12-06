@@ -5,6 +5,7 @@ import {
   createReadStream,
   existsSync,
   readdirSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
@@ -49,6 +50,10 @@ export class ClaudeAdapter {
       ["--replay-user-messages", "--input-format", "--permission-prompts"],
       "callback",
     );
+  }
+  static cleanup(dir, s) {
+    if (!dir || !s?.native) return;
+    rmSync(join(dir, "claude-agent-" + s.native + ".txt"), { force: true });
   }
   constructor(ctx, dir) {
     this.dir = dir;
